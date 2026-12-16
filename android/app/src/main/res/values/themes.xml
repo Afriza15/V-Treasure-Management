@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.VTM" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B0B0C</item>
+        <item name="android:statusBarColor">#0B0B0C</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+    </style>
+    <style name="Theme.VTM.Dialog" parent="android:Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:windowMinWidthMajor">92%</item>
+        <item name="android:windowMinWidthMinor">92%</item>
+    </style>
+</resources>

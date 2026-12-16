@@ -1,0 +1,37 @@
+# V Treasure Management (VTM)
+
+Aplikasi manajemen keuangan pribadi untuk **Android dan PC**. Logika dan UI ditulis dengan **Rust** (UI memakai Slint, tanpa WebView) sehingga ringan. Desain modern bergaya aplikasi fintech. Widget layar utama Android ditulis dengan Kotlin karena Android hanya mengizinkan widget lewat API Java/Kotlin.
+
+## Struktur
+- `core/` - logika inti (saldo, transaksi, pindah dana, riwayat, pengaturan, enkripsi, backup, bahasa). 28 unit test.
+- `app/` - UI Slint (`app/ui/app.slint`) dan penghubung ke core. Satu kode untuk Android dan PC.
+- `android/` - pembungkus Android: `MainActivity`, widget, dialog input cepat, manifest, Gradle.
+- `tools/gen_i18n.py` - sumber tunggal teks Inggris/Indonesia. Ubah teks di sini lalu jalankan `python3 tools/gen_i18n.py`.
+
+## Menjalankan di PC
+- **Tanpa memasang apa pun:** jalankan workflow **Build Windows app** di GitHub Actions, unduh `VTM-windows` (`vtm.exe`), klik dua kali. Data tersimpan di `%APPDATA%\VTM`.
+- **Dari kode sumber:** pasang Rust (di Windows juga "Build Tools for Visual Studio" dengan "Desktop development with C++"), lalu `cargo run --release -p vtm-app`.
+
+## Membuat APK Android
+- **Lewat GitHub:** jalankan workflow **Build APK**, unduh artifact `VTM-apk`.
+- **Di komputer sendiri:** `./build-apk.sh` (butuh Android SDK + NDK, JDK 17, Gradle, cargo-ndk). Simpan file `vtm-release.jks`.
+
+## Memindahkan data antara HP dan PC
+Buka **Settings > Backup & transfer**. Isi kata sandi (minimal 6 karakter), tekan **Export backup**, lalu pindahkan berkas `VTM-backup.vtm` ke perangkat lain dan tekan **Import backup** dengan kata sandi yang sama. Impor **mengganti seluruh data** di perangkat itu (perlu ketuk dua kali). Di PC, berkas cadangan disimpan dan dibaca dari folder data aplikasi.
+
+## Fitur
+- Beranda: total saldo gabungan, logo + nominal tiap akun berbaris kecil di bawah total, tombol **Income / Expense / Transfer**, dan daftar aktivitas terbaru. Form pemasukan/pengeluaran muncul sebagai lembar di beranda sehingga perubahan saldo langsung terlihat.
+- Tanggal otomatis terisi hari ini (bisa diubah), pilihan akun, nominal cepat (diatur di Settings), keterangan cepat: pengeluaran menawarkan Makanan/Minuman, Main, Belanja, TopUp, Game; pemasukan menawarkan **Gaji**.
+- Halaman **Accounts**: detail pembagian uang (bar distribusi, persentase tiap akun), ubah saldo, hapus akun, tambah akun (tunai/e-wallet) dengan logo opsional.
+- **Transfer** antar akun (tunai ke e-wallet dan sebaliknya, e-wallet ke e-wallet).
+- **History** per tahun/bulan/tanggal: pemasukan hijau, pengeluaran merah.
+- Settings > Personalize: terang/gelap, 18 warna siap pakai **dan pemilih warna kustom** (warna, intensitas, kecerahan), latar header polos/gradasi/impor gambar sendiri. Settings > Language: English (default) / Indonesia.
+- Widget 4x2 (Android): total besar, hingga 4 akun, tombol mata (angka `Rp ......` sampai ditekan, tersembunyi lagi setelah 30 detik), tombol input pemasukan/pengeluaran tanpa membuka aplikasi.
+
+## Keamanan
+- **Tanpa passcode** agar aplikasi cepat dibuka. Data tetap terenkripsi (XChaCha20-Poly1305) dengan kunci acak yang disimpan di penyimpanan terproteksi Android Keystore. Konsekuensinya: siapa pun yang bisa membuka ponsel Anda bisa membuka aplikasi ini. Gunakan kunci layar ponsel.
+- Di PC kunci disimpan di berkas `vtm.key` di samping data (hanya mencegah orang awam membaca). Gunakan password akun Windows dan enkripsi disk (BitLocker) untuk perlindungan nyata.
+- Aplikasi **tidak punya izin INTERNET**, jadi data tidak bisa keluar dari ponsel. Backup cloud Android dimatikan. Layar dilindungi dari screenshot dan thumbnail recents.
+- Berkas backup dienkripsi dengan kata sandi (Argon2id + XChaCha20-Poly1305). Kata sandi yang lupa tidak bisa dipulihkan.
+- Semua input divalidasi. Gambar logo/latar didekode dengan batas ukuran lalu di-encode ulang. Data dari widget divalidasi ulang sebelum dipakai.
+- Jika data aplikasi Android dihapus (Clear data/copot pasang), kunci ikut hilang dan data tidak bisa dibuka. Buat backup secara berkala.

@@ -1,0 +1,28 @@
+[package]
+name = "vtm-app"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "vtm_app"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "vtm"
+path = "src/main.rs"
+
+[dependencies]
+vtm-core = { path = "../core" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "backend-winit", "renderer-femtovg"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06", "renderer-femtovg", "renderer-software"] }
+jni = "0.21"
+ndk-context = "0.1"
+
+[build-dependencies]
+slint-build = "1.19"

@@ -1,0 +1,1 @@
+-keep class com.vtm.app.MainActivity { native <methods>; *; }

@@ -1,0 +1,90 @@
+package com.vtm.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Everything the widget keeps lives in Keystore-backed encrypted preferences (AES-256). */
+object Store {
+    private const val MAX_PENDING = 200
+
+    @Volatile private var cached: SharedPreferences? = null
+
+    private fun prefs(ctx: Context): SharedPreferences = cached ?: synchronized(this) {
+        cached ?: EncryptedSharedPreferences.create(
+            ctx.applicationContext,
+            "vtm_widget",
+            MasterKey.Builder(ctx.applicationContext).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        ).also { cached = it }
+    }
+
+    fun snapshot(ctx: Context): JSONObject? = try {
+        prefs(ctx).getString("snapshot", null)?.let { JSONObject(it) }
+    } catch (e: Exception) { null }
+
+    fun setSnapshot(ctx: Context, json: String) {
+        try { JSONObject(json) } catch (e: Exception) { return } // refuse garbage
+        prefs(ctx).edit().putString("snapshot", json).apply()
+    }
+
+    /** Random 32-byte key that seals the database. Kept in Keystore-backed encrypted preferences. */
+    @Synchronized
+    fun deviceKey(ctx: Context): ByteArray {
+        val p = prefs(ctx)
+        p.getString("devkey", null)?.let { return Base64.decode(it, Base64.NO_WRAP) }
+        val k = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        p.edit().putString("devkey", Base64.encodeToString(k, Base64.NO_WRAP)).commit() // synchronous: persisted before use
+        return k
+    }
+
+    var revealed: Boolean = false // never persisted: a reboot or process death hides the numbers again
+
+    /** Queue an entry for the app and apply it to the cached balances so the widget stays right. */
+    @Synchronized
+    fun queue(ctx: Context, kind: String, account: Int, amount: Long, date: String, note: String): Boolean {
+        val p = prefs(ctx)
+        val pending = try { JSONArray(p.getString("pending", "[]")) } catch (e: Exception) { JSONArray() }
+        if (pending.length() >= MAX_PENDING) return false
+        pending.put(JSONObject().put("kind", kind).put("account", account).put("amount", amount).put("date", date).put("note", note))
+        val ed = p.edit().putString("pending", pending.toString())
+        snapshot(ctx)?.let { s ->
+            val accs = s.getJSONArray("accounts")
+            val delta = if (kind == "income") amount else -amount
+            for (i in 0 until accs.length()) {
+                val a = accs.getJSONObject(i)
+                if (a.getInt("id") == account) a.put("balance", a.getLong("balance") + delta)
+            }
+            s.put("total", s.getLong("total") + delta)
+            ed.putString("snapshot", s.toString())
+        }
+        ed.apply()
+        return true
+    }
+
+    @Synchronized
+    fun takePending(ctx: Context): String {
+        val p = prefs(ctx)
+        val v = p.getString("pending", "[]") ?: "[]"
+        p.edit().putString("pending", "[]").apply()
+        return v
+    }
+}
+
+fun formatPlain(v: Long): String {
+    val neg = v < 0
+    val s = Math.abs(v).toString()
+    val sb = StringBuilder()
+    for ((i, c) in s.withIndex()) {
+        if (i > 0 && (s.length - i) % 3 == 0) sb.append('.')
+        sb.append(c)
+    }
+    return (if (neg) "-" else "") + sb
+}
+
+fun formatRp(v: Long) = if (v < 0) "-Rp " + formatPlain(-v) else "Rp " + formatPlain(v)
