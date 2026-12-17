@@ -28,7 +28,10 @@ class MainActivity : NativeActivity() {
     // ---- called from Rust
     @Suppress("unused") fun utcOffsetSeconds(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
 
-    @Suppress("unused") fun deviceKey(): ByteArray = Store.deviceKey(this)
+    @Suppress("unused") fun deviceKey(): ByteArray =
+        try { Store.deviceKey(this) } catch (t: Throwable) { Store.lastError = "deviceKey: $t"; ByteArray(0) }
+
+    @Suppress("unused") fun lastError(): String = Store.lastError
 
     @Suppress("unused") fun widgetUpdate(json: String) {
         Store.setSnapshot(this, json)

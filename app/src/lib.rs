@@ -355,14 +355,15 @@ fn import_pending(l: &mut Ledger) -> bool {
     bridge::apply_pending(l, &pending).applied > 0
 }
 
-fn open_database(st: &mut State) -> Result<Ledger, VaultError> {
-    let key = platform::device_key().ok_or(VaultError::Random)?;
+/// Opens (or creates) the database. The error text says what went wrong so it can be shown on screen.
+fn open_database(st: &mut State) -> Result<Ledger, String> {
+    let key = platform::device_key().map_err(|e| format!("key: {e}"))?;
     let path = st.vault_path();
     let (vault, ledger) = if Vault::exists(&path) {
-        Vault::open_with_key(&path, &key)?
+        Vault::open_with_key(&path, &key).map_err(|e| format!("open {}: {e}", path.display()))?
     } else {
         let l = Ledger::new();
-        let v = Vault::create_with_key(&path, &key, &l)?;
+        let v = Vault::create_with_key(&path, &key, &l).map_err(|e| format!("create {}: {e}", path.display()))?;
         (v, l)
     };
     st.vault = Some(vault);
@@ -400,7 +401,7 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
                     ui.set_load_error(t(lang_of(&ui), "load_error").into());
                 }
             }
-            Err(_) => ui.set_load_error(t(lang_of(&ui), "load_error").into()),
+            Err(detail) => ui.set_load_error(format!("{}\n\n{}", t(lang_of(&ui), "load_error"), detail).into()),
         }
     }
 

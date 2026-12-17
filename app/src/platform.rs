@@ -26,14 +26,45 @@ mod imp {
         with_activity(|env, act| env.call_method(act, "utcOffsetSeconds", "()I", &[]).ok()?.i().ok()).unwrap_or(0)
     }
 
-    /// 32-byte database key kept in Keystore-backed encrypted storage by the Kotlin side.
-    pub fn device_key() -> Option<[u8; 32]> {
-        with_activity(|env, act| {
-            let v = env.call_method(act, "deviceKey", "()[B", &[]).ok()?.l().ok()?;
-            let arr = JByteArray::from(v);
-            let bytes = env.convert_byte_array(&arr).ok()?;
-            bytes.try_into().ok()
-        })
+    /// 32-byte database key kept by the Kotlin side. On failure returns a human-readable reason.
+    pub fn device_key() -> Result<[u8; 32], String> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("vm: {e}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("attach: {e}"))?;
+        let act = unsafe { JObject::from_raw(ctx.context().cast()) };
+
+        // which class did we actually get? (helps when the method lookup fails)
+        let class_name = env
+            .call_method(&act, "getClass", "()Ljava/lang/Class;", &[])
+            .and_then(|c| c.l())
+            .and_then(|c| env.call_method(&c, "getName", "()Ljava/lang/String;", &[]))
+            .and_then(|n| n.l())
+            .and_then(|n| env.get_string(&JString::from(n)).map(|s| String::from(s)))
+            .unwrap_or_else(|_| "?".into());
+        let _ = env.exception_clear();
+
+        let res = env.call_method(&act, "deviceKey", "()[B", &[]);
+        let obj = match res {
+            Ok(v) => v.l().map_err(|e| format!("result: {e}"))?,
+            Err(e) => {
+                let _ = env.exception_clear();
+                return Err(format!("call deviceKey on {class_name}: {e}"));
+            }
+        };
+        let bytes = env.convert_byte_array(&JByteArray::from(obj)).map_err(|e| format!("bytes: {e}"))?;
+        let len = bytes.len();
+        match <[u8; 32]>::try_from(bytes) {
+            Ok(k) => Ok(k),
+            Err(_) => {
+                let detail = env
+                    .call_method(&act, "lastError", "()Ljava/lang/String;", &[])
+                    .and_then(|v| v.l())
+                    .and_then(|v| env.get_string(&JString::from(v)).map(|s| String::from(s)))
+                    .unwrap_or_default();
+                let _ = env.exception_clear();
+                Err(format!("key length {len} on {class_name}: {detail}"))
+            }
+        }
     }
 
     /// Hand the balance snapshot to the widget (stored encrypted on the Kotlin side).
@@ -120,12 +151,12 @@ mod imp {
     /// On a PC the key lives in `vtm.key` next to the data (readable only by the current user
     /// where the OS supports it). This keeps casual snooping out but is weaker than a phone's
     /// hardware-backed Keystore; use the OS account password / disk encryption for real protection.
-    pub fn device_key() -> Option<[u8; 32]> {
+    pub fn device_key() -> Result<[u8; 32], String> {
         let path = dir().join("vtm.key");
         if let Ok(bytes) = std::fs::read(&path) {
-            return bytes.try_into().ok();
+            return <[u8; 32]>::try_from(bytes).map_err(|_| "vtm.key has the wrong size".to_string());
         }
-        let key = vtm_core::vault::new_key().ok()?;
+        let key = vtm_core::vault::new_key().map_err(|e| e.to_string())?;
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -133,8 +164,8 @@ mod imp {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        opts.open(&path).ok()?.write_all(&key).ok()?;
-        Some(key)
+        opts.open(&path).and_then(|mut f| f.write_all(&key)).map_err(|e| format!("write vtm.key: {e}"))?;
+        Ok(key)
     }
 
     pub fn widget_update(_json: &str) {}

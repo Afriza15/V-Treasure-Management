@@ -34,4 +34,5 @@ Buka **Settings > Backup & transfer**. Isi kata sandi (minimal 6 karakter), teka
 - Aplikasi **tidak punya izin INTERNET**, jadi data tidak bisa keluar dari ponsel. Backup cloud Android dimatikan. Layar dilindungi dari screenshot dan thumbnail recents.
 - Berkas backup dienkripsi dengan kata sandi (Argon2id + XChaCha20-Poly1305). Kata sandi yang lupa tidak bisa dipulihkan.
 - Semua input divalidasi. Gambar logo/latar didekode dengan batas ukuran lalu di-encode ulang. Data dari widget divalidasi ulang sebelum dipakai.
+- Pada sebagian HP, Android Keystore gagal membuat kunci. Dalam kasus itu aplikasi tetap berjalan dengan menyimpan kunci di penyimpanan privat aplikasi (terisolasi oleh Android, tetapi tanpa perlindungan perangkat keras Keystore). Jika aplikasi gagal membuka data, layar menampilkan alasan teknisnya.
 - Jika data aplikasi Android dihapus (Clear data/copot pasang), kunci ikut hilang dan data tidak bisa dibuka. Buat backup secara berkala.
