@@ -50,7 +50,6 @@ class QuickEntryActivity : Activity() {
     private fun scroller(inner: LinearLayout) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(inner) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         super.onCreate(savedInstanceState)
         income = intent.getBooleanExtra("income", true)
 
