@@ -3,7 +3,6 @@ package com.vtm.app
 import android.app.NativeActivity
 import android.content.Intent
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
 
@@ -13,8 +12,6 @@ class MainActivity : NativeActivity() {
     private var pendingSave: ByteArray? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Block screenshots, screen recording and the recents-screen thumbnail.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         Bridge.activity = this
         super.onCreate(savedInstanceState)
     }
