@@ -12,121 +12,156 @@ pub fn set_dir(dir: PathBuf) {
 
 #[cfg(target_os = "android")]
 mod imp {
-    use jni::objects::{JByteArray, JObject, JString, JValue};
+    use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+    use jni::sys::jint;
+    use jni::{JNIEnv, NativeMethod};
+    use std::ffi::c_void;
 
-    fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> Option<R>) -> Option<R> {
+    /// Turn a pending Java exception into readable text.
+    fn describe(env: &mut JNIEnv, e: jni::errors::Error) -> String {
+        if env.exception_check().unwrap_or(false) {
+            if let Ok(t) = env.exception_occurred() {
+                let _ = env.exception_clear();
+                if let Ok(s) = env.call_method(&t, "toString", "()Ljava/lang/String;", &[]).and_then(|v| v.l()) {
+                    if let Ok(js) = env.get_string(&JString::from(s)) {
+                        return String::from(js);
+                    }
+                }
+            }
+            let _ = env.exception_clear();
+        }
+        e.to_string()
+    }
+
+    /// Rust only holds the Application context. App classes are not visible to `FindClass` from a
+    /// native thread, so the `Bridge` class is loaded through the application's class loader.
+    fn with_bridge<R>(f: impl FnOnce(&mut JNIEnv, &JObject, &JClass) -> Result<R, String>) -> Result<R, String> {
         let ctx = ndk_context::android_context();
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-        let mut env = vm.attach_current_thread().ok()?;
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-        f(&mut env, &activity)
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("vm: {e}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("attach: {e}"))?;
+        let app = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let result = (|| {
+            let loader = env
+                .call_method(&app, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+                .and_then(|v| v.l())
+                .map_err(|e| format!("classloader: {}", describe(&mut env, e)))?;
+            let name = env.new_string("com.vtm.app.Bridge").map_err(|e| format!("string: {e}"))?;
+            let cls = env
+                .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])
+                .and_then(|v| v.l())
+                .map_err(|e| format!("load Bridge: {}", describe(&mut env, e)))?;
+            f(&mut env, &app, &JClass::from(cls))
+        })();
+        if result.is_err() {
+            let _ = env.exception_clear();
+        }
+        result
+    }
+
+    extern "system" fn native_on_file<'l>(env: JNIEnv<'l>, _cls: JClass<'l>, kind: jint, bytes: JByteArray<'l>) {
+        if let Ok(data) = env.convert_byte_array(&bytes) {
+            crate::deliver_file(kind, data);
+        }
+    }
+
+    extern "system" fn native_resume<'l>(_env: JNIEnv<'l>, _cls: JClass<'l>) {
+        crate::deliver_resume();
+    }
+
+    /// Register the Rust callbacks on `Bridge` (no symbol-name lookup needed).
+    pub fn init() {
+        let _ = with_bridge(|env, _app, cls| {
+            env.register_native_methods(
+                cls,
+                &[
+                    NativeMethod { name: "nativeOnFile".into(), sig: "(I[B)V".into(), fn_ptr: native_on_file as *mut c_void },
+                    NativeMethod { name: "nativeResume".into(), sig: "()V".into(), fn_ptr: native_resume as *mut c_void },
+                ],
+            )
+            .map_err(|e| describe(env, e))
+        });
     }
 
     pub fn utc_offset_secs() -> i32 {
-        with_activity(|env, act| env.call_method(act, "utcOffsetSeconds", "()I", &[]).ok()?.i().ok()).unwrap_or(0)
+        with_bridge(|env, _a, cls| {
+            env.call_static_method(cls, "utcOffsetSeconds", "()I", &[]).and_then(|v| v.i()).map_err(|e| describe(env, e))
+        })
+        .unwrap_or(0)
     }
 
     /// 32-byte database key kept by the Kotlin side. On failure returns a human-readable reason.
     pub fn device_key() -> Result<[u8; 32], String> {
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("vm: {e}"))?;
-        let mut env = vm.attach_current_thread().map_err(|e| format!("attach: {e}"))?;
-        let act = unsafe { JObject::from_raw(ctx.context().cast()) };
-
-        // which class did we actually get? (helps when the method lookup fails)
-        let class_name = env
-            .call_method(&act, "getClass", "()Ljava/lang/Class;", &[])
-            .and_then(|c| c.l())
-            .and_then(|c| env.call_method(&c, "getName", "()Ljava/lang/String;", &[]))
-            .and_then(|n| n.l())
-            .and_then(|n| env.get_string(&JString::from(n)).map(|s| String::from(s)))
-            .unwrap_or_else(|_| "?".into());
-        let _ = env.exception_clear();
-
-        let res = env.call_method(&act, "deviceKey", "()[B", &[]);
-        let obj = match res {
-            Ok(v) => v.l().map_err(|e| format!("result: {e}"))?,
-            Err(e) => {
-                let _ = env.exception_clear();
-                return Err(format!("call deviceKey on {class_name}: {e}"));
-            }
-        };
-        let bytes = env.convert_byte_array(&JByteArray::from(obj)).map_err(|e| format!("bytes: {e}"))?;
-        let len = bytes.len();
-        match <[u8; 32]>::try_from(bytes) {
-            Ok(k) => Ok(k),
-            Err(_) => {
+        with_bridge(|env, app, cls| {
+            let v = env
+                .call_static_method(cls, "deviceKey", "(Landroid/content/Context;)[B", &[JValue::Object(app)])
+                .and_then(|v| v.l())
+                .map_err(|e| describe(env, e))?;
+            let bytes = env.convert_byte_array(&JByteArray::from(v)).map_err(|e| describe(env, e))?;
+            let len = bytes.len();
+            <[u8; 32]>::try_from(bytes).map_err(|_| {
                 let detail = env
-                    .call_method(&act, "lastError", "()Ljava/lang/String;", &[])
+                    .call_static_method(cls, "lastError", "()Ljava/lang/String;", &[])
                     .and_then(|v| v.l())
-                    .and_then(|v| env.get_string(&JString::from(v)).map(|s| String::from(s)))
+                    .ok()
+                    .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from))
                     .unwrap_or_default();
-                let _ = env.exception_clear();
-                Err(format!("key length {len} on {class_name}: {detail}"))
-            }
-        }
+                format!("key length {len}: {detail}")
+            })
+        })
     }
 
-    /// Hand the balance snapshot to the widget (stored encrypted on the Kotlin side).
+    /// Hand the balance snapshot to the widget (stored by the Kotlin side).
     pub fn widget_update(json: &str) {
-        with_activity(|env, act| {
-            let s = env.new_string(json).ok()?;
-            env.call_method(act, "widgetUpdate", "(Ljava/lang/String;)V", &[JValue::Object(&s)]).ok()?;
-            Some(())
+        let _ = with_bridge(|env, app, cls| {
+            let s = env.new_string(json).map_err(|e| e.to_string())?;
+            env.call_static_method(
+                cls,
+                "widgetUpdate",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[JValue::Object(app), JValue::Object(&s)],
+            )
+            .map(|_| ())
+            .map_err(|e| describe(env, e))
         });
     }
 
     /// Fetch and clear entries queued by the widget.
     pub fn widget_take_pending() -> String {
-        with_activity(|env, act| {
-            let v = env.call_method(act, "widgetTakePending", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
-            let js = JString::from(v);
-            let s: String = env.get_string(&js).ok()?.into();
-            Some(s)
+        with_bridge(|env, app, cls| {
+            let v = env
+                .call_static_method(cls, "widgetTakePending", "(Landroid/content/Context;)Ljava/lang/String;", &[JValue::Object(app)])
+                .and_then(|v| v.l())
+                .map_err(|e| describe(env, e))?;
+            let s = env.get_string(&JString::from(v)).map(String::from).map_err(|e| e.to_string())?;
+            Ok(s)
         })
         .unwrap_or_default()
     }
 
     /// Open the system file picker. kind: 0 = account logo, 1 = background, 2 = backup file.
     pub fn pick_file(kind: i32) -> bool {
-        with_activity(|env, act| {
-            env.call_method(act, "pickImage", "(I)V", &[JValue::Int(kind)]).ok()?;
-            Some(())
+        with_bridge(|env, _a, cls| {
+            env.call_static_method(cls, "pickFile", "(I)Z", &[JValue::Int(kind)])
+                .and_then(|v| v.z())
+                .map_err(|e| describe(env, e))
         })
-        .is_some()
+        .unwrap_or(false)
     }
 
     /// Ask the user where to save a file (system "save as" dialog).
     pub fn save_file(name: &str, bytes: &[u8]) -> bool {
-        with_activity(|env, act| {
-            let n = env.new_string(name).ok()?;
-            let b = env.byte_array_from_slice(bytes).ok()?;
-            env.call_method(act, "saveFile", "(Ljava/lang/String;[B)V", &[JValue::Object(&n), JValue::Object(&b)]).ok()?;
-            Some(())
+        with_bridge(|env, _a, cls| {
+            let n = env.new_string(name).map_err(|e| e.to_string())?;
+            let b = env.byte_array_from_slice(bytes).map_err(|e| e.to_string())?;
+            env.call_static_method(cls, "saveFile", "(Ljava/lang/String;[B)Z", &[JValue::Object(&n), JValue::Object(&b)])
+                .and_then(|v| v.z())
+                .map_err(|e| describe(env, e))
         })
-        .is_some()
+        .unwrap_or(false)
     }
 
     pub fn backup_location() -> String {
         String::new()
-    }
-
-    #[no_mangle]
-    pub extern "system" fn Java_com_vtm_app_MainActivity_nativeOnImage<'l>(
-        env: jni::JNIEnv<'l>,
-        _this: JObject<'l>,
-        kind: jni::sys::jint,
-        bytes: JByteArray<'l>,
-    ) {
-        if let Ok(data) = env.convert_byte_array(&bytes) {
-            crate::deliver_file(kind, data);
-        }
-    }
-
-    // Called by MainActivity.onResume so entries typed in the widget are imported.
-    #[no_mangle]
-    pub extern "system" fn Java_com_vtm_app_MainActivity_nativeResume<'l>(_env: jni::JNIEnv<'l>, _this: JObject<'l>) {
-        crate::deliver_resume();
     }
 }
 
@@ -142,6 +177,8 @@ mod imp {
     pub fn backup_file() -> PathBuf {
         dir().join("VTM-backup.vtm")
     }
+
+    pub fn init() {}
 
     /// Desktop dev stand-in: set VTM_UTC_OFFSET (seconds) to test; defaults to UTC.
     pub fn utc_offset_secs() -> i32 {
