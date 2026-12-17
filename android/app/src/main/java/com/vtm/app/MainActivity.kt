@@ -6,9 +6,8 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
-import java.util.TimeZone
 
-/** Hosts the Rust (Slint) UI. The methods below are called from Rust through JNI. */
+/** Hosts the Rust (Slint) UI. Rust talks to Kotlin through [Bridge]. */
 class MainActivity : NativeActivity() {
 
     private var pendingSave: ByteArray? = null
@@ -16,46 +15,33 @@ class MainActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Block screenshots, screen recording and the recents-screen thumbnail.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        Bridge.activity = this
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onDestroy() {
+        if (Bridge.activity === this) Bridge.activity = null
+        super.onDestroy()
     }
 
     override fun onResume() {
         super.onResume()
         // Import anything that was typed into the home-screen widget while the app was away.
-        try { nativeResume() } catch (e: UnsatisfiedLinkError) { }
+        Bridge.resume()
     }
 
-    // ---- called from Rust
-    @Suppress("unused") fun utcOffsetSeconds(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
-
-    @Suppress("unused") fun deviceKey(): ByteArray =
-        try { Store.deviceKey(this) } catch (t: Throwable) { Store.lastError = "deviceKey: $t"; ByteArray(0) }
-
-    @Suppress("unused") fun lastError(): String = Store.lastError
-
-    @Suppress("unused") fun widgetUpdate(json: String) {
-        Store.setSnapshot(this, json)
-        VtmWidget.refreshAll(this)
+    /** Runs on the UI thread. kind: 0 logo, 1 background (images), 2 backup file (any type). */
+    fun pickFile(kind: Int) {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(if (kind == 2) "*/*" else "image/*")
+        @Suppress("DEPRECATION") startActivityForResult(i, kind)
     }
 
-    @Suppress("unused") fun widgetTakePending(): String = Store.takePending(this)
-
-    /** kind: 0 logo, 1 background (images), 2 backup file (any type). */
-    @Suppress("unused") fun pickImage(kind: Int) {
-        runOnUiThread {
-            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(if (kind == 2) "*/*" else "image/*")
-            @Suppress("DEPRECATION") startActivityForResult(i, kind)
-        }
-    }
-
-    @Suppress("unused") fun saveFile(name: String, bytes: ByteArray) {
-        runOnUiThread {
-            pendingSave = bytes
-            val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name)
-            @Suppress("DEPRECATION") startActivityForResult(i, REQ_SAVE)
-        }
+    fun saveBytes(name: String, bytes: ByteArray) {
+        pendingSave = bytes
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name)
+        @Suppress("DEPRECATION") startActivityForResult(i, REQ_SAVE)
     }
 
     @Deprecated("Deprecated in Java")
@@ -84,13 +70,10 @@ class MainActivity : NativeActivity() {
                     if (total > MAX_FILE_BYTES) return // refuse oversized files
                     out.write(buf, 0, n)
                 }
-                nativeOnImage(requestCode, out.toByteArray())
+                Bridge.deliver(requestCode, out.toByteArray())
             }
         } catch (e: Exception) { /* unreadable file: ignore */ }
     }
-
-    private external fun nativeOnImage(kind: Int, bytes: ByteArray)
-    private external fun nativeResume()
 
     companion object {
         private const val MAX_FILE_BYTES = 12 * 1024 * 1024
