@@ -375,6 +375,7 @@ fn open_database(st: &mut State) -> Result<Ledger, String> {
 pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
     let _ = std::fs::create_dir_all(&dir);
     platform::set_dir(dir.clone());
+    platform::init();
     let ui = MainWindow::new()?;
     let state: Shared = Rc::new(RefCell::new(State { dir, ledger: None, vault: None, pending_logo: None }));
 
