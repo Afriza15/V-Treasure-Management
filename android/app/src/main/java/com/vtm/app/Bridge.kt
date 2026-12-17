@@ -1,0 +1,46 @@
+package com.vtm.app
+
+import android.content.Context
+import java.util.TimeZone
+
+/**
+ * Everything the Rust side calls. Rust only holds the Application context (not the Activity),
+ * so these are static functions that take a Context where one is needed.
+ */
+object Bridge {
+    @Volatile var activity: MainActivity? = null
+
+    // Registered from Rust at start-up (RegisterNatives), so no symbol lookup is involved.
+    @JvmStatic external fun nativeOnFile(kind: Int, bytes: ByteArray)
+    @JvmStatic external fun nativeResume()
+
+    @JvmStatic fun resume() { try { nativeResume() } catch (e: UnsatisfiedLinkError) { } }
+    @JvmStatic fun deliver(kind: Int, bytes: ByteArray) { try { nativeOnFile(kind, bytes) } catch (e: UnsatisfiedLinkError) { } }
+
+    @JvmStatic fun utcOffsetSeconds(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
+
+    @JvmStatic fun deviceKey(ctx: Context): ByteArray =
+        try { Store.deviceKey(ctx) } catch (t: Throwable) { Store.lastError = "deviceKey: $t"; ByteArray(0) }
+
+    @JvmStatic fun lastError(): String = Store.lastError
+
+    @JvmStatic fun widgetUpdate(ctx: Context, json: String) {
+        Store.setSnapshot(ctx, json)
+        VtmWidget.refreshAll(ctx)
+    }
+
+    @JvmStatic fun widgetTakePending(ctx: Context): String = Store.takePending(ctx)
+
+    /** kind: 0 logo, 1 background (images), 2 backup file (any type). */
+    @JvmStatic fun pickFile(kind: Int): Boolean {
+        val a = activity ?: return false
+        a.runOnUiThread { a.pickFile(kind) }
+        return true
+    }
+
+    @JvmStatic fun saveFile(name: String, bytes: ByteArray): Boolean {
+        val a = activity ?: return false
+        a.runOnUiThread { a.saveBytes(name, bytes) }
+        return true
+    }
+}
