@@ -13,15 +13,23 @@ object Store {
     private const val MAX_PENDING = 200
 
     @Volatile private var cached: SharedPreferences? = null
+    @Volatile var lastError: String = ""
 
     private fun prefs(ctx: Context): SharedPreferences = cached ?: synchronized(this) {
-        cached ?: EncryptedSharedPreferences.create(
-            ctx.applicationContext,
-            "vtm_widget",
-            MasterKey.Builder(ctx.applicationContext).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        ).also { cached = it }
+        cached ?: (try {
+            EncryptedSharedPreferences.create(
+                ctx.applicationContext,
+                "vtm_widget",
+                MasterKey.Builder(ctx.applicationContext).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (t: Throwable) {
+            // Some devices cannot create Keystore keys. Fall back to the app's private storage
+            // (still sandboxed by Android) instead of making the whole app unusable.
+            lastError = "keystore: $t"
+            ctx.applicationContext.getSharedPreferences("vtm_widget_plain", Context.MODE_PRIVATE)
+        }).also { cached = it }
     }
 
     fun snapshot(ctx: Context): JSONObject? = try {
