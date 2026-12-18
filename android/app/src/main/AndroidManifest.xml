@@ -32,6 +32,16 @@
             android:taskAffinity=""
             android:theme="@style/Theme.VTM.Dialog" />
 
+        <!-- The eye button opens this invisible activity instead of sending a broadcast: Xiaomi/HyperOS
+             blocks broadcasts to apps that are not running, but never blocks a tapped widget activity. -->
+        <activity
+            android:name=".EyeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.VTM.Trampoline" />
+
         <receiver android:name=".VtmWidget" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

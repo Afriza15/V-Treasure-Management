@@ -51,7 +51,17 @@ object Store {
         return k
     }
 
-    var revealed: Boolean = false // never persisted: a reboot or process death hides the numbers again
+    /** Numbers are visible only until this wall-clock time (set by the eye button, 30 s ahead). */
+    fun revealed(ctx: Context): Boolean = try {
+        System.currentTimeMillis() < prefs(ctx).getLong("reveal_until", 0L)
+    } catch (e: Exception) { false }
+
+    fun setRevealed(ctx: Context, on: Boolean, ms: Long) {
+        prefs(ctx).edit().putLong("reveal_until", if (on) System.currentTimeMillis() + ms else 0L).commit()
+    }
+
+    /** Accent colour chosen in the app (0xRRGGBB) or the default lime. */
+    fun accent(ctx: Context): Int = (snapshot(ctx)?.optInt("accent", 0xD9F75B) ?: 0xD9F75B) and 0xFFFFFF
 
     /** Queue an entry for the app and apply it to the cached balances so the widget stays right. */
     @Synchronized

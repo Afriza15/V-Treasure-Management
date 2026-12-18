@@ -27,8 +27,11 @@ class QuickEntryActivity : Activity() {
         setColor(fill); cornerRadius = dp(18).toFloat()
     }
 
-    private fun chip(text: String, fill: Int = 0xFFF1F1F4.toInt(), onClick: (TextView) -> Unit): TextView = TextView(this).apply {
-        this.text = text; setTextColor(Color.BLACK); setTypeface(null, Typeface.BOLD); textSize = 14f
+    private var accent = 0xFFD9F75B.toInt()
+    private var onAccent = Color.BLACK
+
+    private fun chip(text: String, fill: Int = 0xFFF1F1F4.toInt(), txt: Int = Color.BLACK, onClick: (TextView) -> Unit): TextView = TextView(this).apply {
+        this.text = text; setTextColor(txt); setTypeface(null, Typeface.BOLD); textSize = 14f
         setPadding(dp(14), dp(10), dp(14), dp(10)); background = box(fill)
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), dp(4)) }
         setOnClickListener { onClick(this) }
@@ -60,6 +63,8 @@ class QuickEntryActivity : Activity() {
             finish(); return
         }
         val id = snap.optString("lang") == "id"
+        accent = 0xFF000000.toInt() or Store.accent(this)
+        onAccent = VtmWidget.onColor(accent)
         accountId = accounts.getJSONObject(0).getInt("id")
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)) }
@@ -72,7 +77,7 @@ class QuickEntryActivity : Activity() {
         // account chips
         root.addView(label(if (id) "AKUN" else "ACCOUNT"))
         val accRow = row(); val accChips = ArrayList<Pair<Int, TextView>>()
-        fun markAccounts() { accChips.forEach { (aid, v) -> (v.background as GradientDrawable).setColor(if (aid == accountId) 0xFFD9F75B.toInt() else 0xFFF1F1F4.toInt()) } }
+        fun markAccounts() { accChips.forEach { (aid, v) -> val sel = aid == accountId; (v.background as GradientDrawable).setColor(if (sel) accent else 0xFFF1F1F4.toInt()); v.setTextColor(if (sel) onAccent else Color.BLACK) } }
         for (i in 0 until accounts.length()) {
             val a = accounts.getJSONObject(i)
             val aid = a.getInt("id")
@@ -100,9 +105,10 @@ class QuickEntryActivity : Activity() {
         root.addView(label(if (id) "KETERANGAN" else "NOTE"))
         note = input("...", InputType.TYPE_CLASS_TEXT); root.addView(note)
         // income offers "Salary"; expenses offer the spending categories
-        val cats = if (income) listOf(if (id) "Gaji" else "Salary")
-            else if (id) listOf("Makanan/Minuman", "Main", "Belanja", "TopUp", "Game")
-            else listOf("Food/Drink", "Play", "Shopping", "TopUp", "Game")
+        val other = if (id) "Lainnya" else "Other"
+        val cats = if (income) listOf(if (id) "Gaji" else "Salary", other)
+            else if (id) listOf("Makanan/Minuman", "Main", "Belanja", "TopUp", "Game", other)
+            else listOf("Food/Drink", "Play", "Shopping", "TopUp", "Game", other)
         val catRow = row()
         for (c in cats) catRow.addView(chip(c) {
             val cur = note.text.toString()
@@ -113,7 +119,7 @@ class QuickEntryActivity : Activity() {
         // actions
         val actions = row().apply { setPadding(0, dp(16), 0, 0) }
         actions.addView(chip(if (id) "BATAL" else "CANCEL") { finish() })
-        actions.addView(chip(if (id) "SIMPAN" else "SAVE", 0xFFD9F75B.toInt()) { save(snap, id) })
+        actions.addView(chip(if (id) "SIMPAN" else "SAVE", accent, onAccent) { save(snap, id) })
         root.addView(actions)
 
         setContentView(ScrollView(this).apply { addView(root) })

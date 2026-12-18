@@ -203,6 +203,8 @@ fn apply_settings(ui: &MainWindow, l: &Ledger, sync_picker: bool) {
         },
     }
     apply_lang(ui, s.lang);
+    ui.set_graph_show(s.graph_show);
+    ui.set_graph_mode(s.graph_mode.min(2) as i32);
     ui.set_presets_text(s.presets.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ").into());
 }
 
@@ -290,6 +292,66 @@ fn tx_vms(ui: &MainWindow, l: &Ledger, txs: &[&vtm_core::Tx]) -> Vec<TxVM> {
         .collect()
 }
 
+/// "1.2k" style axis labels so they fit next to the graph.
+fn compact_amount(v: i64, id: bool) -> String {
+    let (k, m, b) = if id { ("rb", "jt", "M") } else { ("K", "M", "B") };
+    let f = |x: f64, suffix: &str| {
+        let t = format!("{:.1}", x);
+        format!("{}{}", t.trim_end_matches('0').trim_end_matches('.'), suffix)
+    };
+    match v {
+        v if v >= 1_000_000_000 => f(v as f64 / 1e9, b),
+        v if v >= 1_000_000 => f(v as f64 / 1e6, m),
+        v if v >= 1_000 => f(v as f64 / 1e3, k),
+        v => v.to_string(),
+    }
+}
+
+/// Fill the history graph: only days/months/years that have entries are plotted, so the horizontal
+/// axis grows by itself. Green = income, red = expense.
+fn refresh_chart(ui: &MainWindow, l: &Ledger) {
+    let month = match ui.get_h_month() {
+        m @ 1..=12 => Some(m as u8),
+        _ => None,
+    };
+    let mode = l.settings.graph_mode.min(2);
+    let pts = l.chart(mode, ui.get_h_year(), month);
+    let id = l.settings.lang == Lang::Id;
+    let max = pts.iter().map(|p| p.income.max(p.expense)).max().unwrap_or(0).max(1);
+    let n = pts.len();
+    let xs: Vec<f32> = (0..n).map(|i| if n == 1 { 0.5 } else { 0.03 + 0.94 * i as f32 / (n - 1) as f32 }).collect();
+    let y = |v: i64| v as f32 / max as f32;
+
+    let path = |sel: &dyn Fn(&vtm_core::ledger::ChartPoint) -> i64| -> String {
+        if n < 2 {
+            return String::new();
+        }
+        let mut c = String::new();
+        for (i, p) in pts.iter().enumerate() {
+            c.push_str(&format!("{} {:.1} {:.1} ", if i == 0 { "M" } else { "L" }, xs[i] * 1000.0, (1.0 - y(sel(p))) * 360.0));
+        }
+        c
+    };
+    ui.set_chart_income_path(path(&|p| p.income).into());
+    ui.set_chart_expense_path(path(&|p| p.expense).into());
+    ui.set_chart_pts(model(
+        pts.iter().enumerate().map(|(i, p)| ChartPt { x: xs[i], yi: y(p.income), ye: y(p.expense) }).collect(),
+    ));
+
+    let months: Vec<&str> = vtm_core::i18n::t(l.settings.lang, "months").split(',').collect();
+    let label = |p: &vtm_core::ledger::ChartPoint| -> String {
+        match mode {
+            2 => p.y.to_string(),
+            1 => months.get(p.m as usize - 1).copied().unwrap_or("?").to_string(),
+            _ => format!("{}/{}", p.d, p.m),
+        }
+    };
+    let idxs: Vec<usize> = if n <= 6 { (0..n).collect() } else { (0..6).map(|i| i * (n - 1) / 5).collect() };
+    ui.set_chart_lbls(model(idxs.iter().map(|&i| ChartLbl { x: xs[i], text: label(&pts[i]).into() }).collect()));
+    ui.set_chart_ymax(compact_amount(max, id).into());
+    ui.set_chart_ymid(compact_amount(max / 2, id).into());
+}
+
 fn refresh_history(ui: &MainWindow, l: &Ledger) {
     let year = ui.get_h_year();
     let month = match ui.get_h_month() {
@@ -302,6 +364,7 @@ fn refresh_history(ui: &MainWindow, l: &Ledger) {
     ui.set_history(model(tx_vms(ui, l, &txs)));
     ui.set_hist_income(money::format_rp(inc).into());
     ui.set_hist_expense(money::format_rp(exp).into());
+    refresh_chart(ui, l);
 }
 
 /// Recompute everything the UI shows from the ledger.
@@ -615,6 +678,26 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
             }
         });
         let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_set_graph_show(move |on| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            if let Some(l) = s.ledger.as_mut() {
+                l.settings.graph_show = on;
+                apply_settings(&ui, l, false);
+                commit(&ui, &mut s);
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_set_graph_mode(move |m| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            if let Some(l) = s.ledger.as_mut() {
+                l.settings.graph_mode = m.clamp(0, 2) as u8;
+                apply_settings(&ui, l, false);
+                commit(&ui, &mut s);
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
         ui.on_set_lang(move |n| {
             let ui = weak.upgrade().unwrap();
             let mut s = st.borrow_mut();
@@ -749,13 +832,30 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
                     let _ = l.add_expense(g, 45_000, d, "Food/Drink, Game");
                     let _ = l.add_expense(o, 20_000, d, "TopUp");
                     let _ = l.transfer(c, g, 100_000, d);
+                    for (dd, mm, yy, inc, exp) in [(2u8, 12u8, 0i32, 1_200_000i64, 150_000i64), (5, 12, 0, 0, 320_000), (9, 12, 0, 400_000, 80_000), (12, 12, 0, 0, 640_000), (3, 11, 0, 2_000_000, 500_000), (20, 10, 0, 900_000, 700_000), (8, 3, -1, 3_000_000, 1_100_000)] {
+                        if let Some(dt) = Date::new(d.y + yy, mm, dd) {
+                            if inc > 0 { let _ = l.add_income(c, inc, dt, "Salary"); }
+                            if exp > 0 { let _ = l.add_expense(g, exp, dt, "Shopping"); }
+                        }
+                    }
                 }
             }
             commit(&ui, &mut s);
         }
         if let Ok(p) = std::env::var("VTM_DEV_PAGE") {
             ui.set_page(p.parse().unwrap_or(0));
+            ui.set_view(p.parse::<f32>().unwrap_or(0.0));
             ui.set_settings_page(std::env::var("VTM_DEV_SPAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        }
+        if let Ok(v) = std::env::var("VTM_DEV_GOTO") {
+            // "page:delay_ms:mode" - mode g = bottom bar morph, s = swipe slide
+            let p: Vec<&str> = v.split(':').collect();
+            let (page, ms, mode) = (p[0].parse::<i32>().unwrap_or(0), p[1].parse::<u64>().unwrap_or(1000), p.get(2).copied().unwrap_or("g").to_string());
+            let weak = ui.as_weak();
+            slint::Timer::single_shot(Duration::from_millis(ms), move || {
+                let ui = weak.upgrade().unwrap();
+                if mode == "s" { ui.invoke_slide_to(page) } else { ui.invoke_goto(page) }
+            });
         }
         if std::env::var("VTM_DEV_DARK").is_ok() {
             ui.global::<Theme>().set_dark(true);

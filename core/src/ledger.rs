@@ -79,6 +79,26 @@ pub struct Settings {
     pub background: Background,
     pub background_image: Option<Vec<u8>>,
     pub presets: Vec<i64>,
+    /// Show the in/out line graph on the History page.
+    #[serde(default = "default_true")]
+    pub graph_show: bool,
+    /// Graph granularity: 0 daily, 1 monthly, 2 yearly.
+    #[serde(default)]
+    pub graph_mode: u8,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// One point of the history graph: a day, a month or a year that has at least one income/expense.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChartPoint {
+    pub y: i32,
+    pub m: u8,
+    pub d: u8,
+    pub income: i64,
+    pub expense: i64,
 }
 
 pub const DEFAULT_ACCENT: u32 = 0xD9F75B;
@@ -96,6 +116,8 @@ impl Default for Settings {
             background: Background::Solid,
             background_image: None,
             presets: vec![5_000, 10_000, 20_000, 50_000, 100_000],
+            graph_show: true,
+            graph_mode: 0,
         }
     }
 }
@@ -341,6 +363,42 @@ impl Ledger {
         v
     }
 
+    /// Points for the history graph, oldest first. Only periods that have income or expense
+    /// appear, so the horizontal axis grows by itself as new days/months/years get entries.
+    /// mode 0 = per day, 1 = per month (both limited to `year`, and to `month` when given for
+    /// daily), 2 = per year over all data. Transfers are ignored.
+    pub fn chart(&self, mode: u8, year: i32, month: Option<u8>) -> Vec<ChartPoint> {
+        use std::collections::BTreeMap;
+        let mut map: BTreeMap<Date, (i64, i64)> = BTreeMap::new();
+        for t in &self.txs {
+            if !matches!(t.kind, TxKind::Income | TxKind::Expense) {
+                continue;
+            }
+            let key = match mode {
+                2 => Date { y: t.date.y, m: 1, d: 1 },
+                1 => {
+                    if t.date.y != year {
+                        continue;
+                    }
+                    Date { y: t.date.y, m: t.date.m, d: 1 }
+                }
+                _ => {
+                    if t.date.y != year || month.map_or(false, |m| t.date.m != m) {
+                        continue;
+                    }
+                    t.date
+                }
+            };
+            let e = map.entry(key).or_insert((0, 0));
+            if t.kind == TxKind::Income {
+                e.0 += t.amount;
+            } else {
+                e.1 += t.amount;
+            }
+        }
+        map.into_iter().map(|(k, (i, x))| ChartPoint { y: k.y, m: k.m, d: k.d, income: i, expense: x }).collect()
+    }
+
     /// (income, expense) totals for a set of transactions. Transfers are neutral.
     pub fn totals(txs: &[&Tx]) -> (i64, i64) {
         let mut inc = 0i64;
@@ -475,6 +533,38 @@ mod tests {
         assert_eq!(r.len(), 3);
         assert_eq!(r[0].note, "n5");
         assert_eq!(r[2].note, "n3");
+    }
+
+    #[test]
+    fn chart_groups_by_day_month_year_and_skips_empty_periods() {
+        let (mut l, cash, gopay) = setup();
+        l.add_income(cash, 100, d(2026, 12, 14), "").unwrap();
+        l.add_income(cash, 50, d(2026, 12, 14), "").unwrap();
+        l.add_expense(cash, 30, d(2026, 12, 16), "").unwrap();
+        l.add_income(cash, 10, d(2026, 11, 2), "").unwrap();
+        l.add_income(cash, 7, d(2025, 5, 2), "").unwrap();
+        l.transfer(cash, gopay, 20, d(2026, 12, 15)).unwrap();
+        let day = l.chart(0, 2026, Some(12));
+        assert_eq!(day.len(), 2); // the 15th (transfer only) and empty days do not appear
+        assert_eq!((day[0].d, day[0].income, day[0].expense), (14, 150, 0));
+        assert_eq!((day[1].d, day[1].income, day[1].expense), (16, 0, 30));
+        assert_eq!(l.chart(0, 2026, None).len(), 3);
+        let mon = l.chart(1, 2026, None);
+        assert_eq!(mon.iter().map(|p| p.m).collect::<Vec<_>>(), vec![11, 12]);
+        assert_eq!(mon[1].income, 150);
+        let yr = l.chart(2, 0, None);
+        assert_eq!(yr.iter().map(|p| p.y).collect::<Vec<_>>(), vec![2025, 2026]);
+    }
+
+    #[test]
+    fn old_settings_without_graph_fields_default_to_visible_daily() {
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("graph_show");
+        o.remove("graph_mode");
+        let s: Settings = serde_json::from_value(v).unwrap();
+        assert!(s.graph_show);
+        assert_eq!(s.graph_mode, 0);
     }
 
     #[test]

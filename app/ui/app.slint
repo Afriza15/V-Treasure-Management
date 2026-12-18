@@ -26,6 +26,17 @@ export struct TxVM {
     deletable: bool,
 }
 
+export struct ChartPt {
+    x: float,
+    yi: float,
+    ye: float,
+}
+
+export struct ChartLbl {
+    x: float,
+    text: string,
+}
+
 export struct PresetVM {
     label: string,
     value: string,
@@ -419,14 +430,14 @@ component ColorBar inherits Rectangle {
 
 component NavItem inherits Rectangle {
     in property <int> idx;
-    in property <bool> on;
+    in property <float> amount; // 1 = selected, 0 = not, in between while morphing
     in property <string> label;
     callback clicked();
     border-radius: 26px;
-    background: root.on ? Theme.pill : transparent;
-    horizontal-stretch: root.on ? 2.6 : 1;
+    background: Theme.pill.with-alpha(root.amount);
+    clip: true;
     Path {
-        x: root.on ? 16px : (parent.width - 22px) / 2;
+        x: (parent.width - 22px) / 2 + (16px - (parent.width - 22px) / 2) * root.amount;
         y: (parent.height - 22px) / 2;
         width: 22px;
         height: 22px;
@@ -437,12 +448,13 @@ component NavItem inherits Rectangle {
         commands: root.idx == 0 ? "M3 11 L12 3 L21 11 M5 9 V21 H19 V9 M10 21 V14 H14 V21" : root.idx == 1 ? "M3 6 H21 V20 H3 Z M3 10 H21 M16 15 H18" : root.idx == 2 ? "M4 8 H19 M15 4 L19 8 L15 12 M20 16 H5 M9 12 L5 16 L9 20" : root.idx == 3 ? "M12 3 A9 9 0 1 1 11.99 3 Z M12 7.5 V12 L15 14" : "M4 7 H20 M4 17 H20 M9 3.5 V10.5 M15 13.5 V20.5";
     }
 
-    if root.on: Text {
+    if root.amount > 0.02: Text {
         x: 46px;
-        width: parent.width - 50px;
+        width: Math.max(0px, parent.width - 50px);
         height: parent.height;
         text: root.label;
         color: Theme.text;
+        opacity: root.amount;
         font-size: 13px;
         font-weight: 700;
         vertical-alignment: center;
@@ -456,24 +468,162 @@ component NavItem inherits Rectangle {
 }
 
 component NavBar inherits Rectangle {
-    in-out property <int> page;
+    in property <float> view; // animated page position 0..4: the pill slides and grows to follow it
     callback go(int);
     height: 64px;
     border-radius: 32px;
     background: Theme.sheet;
     border-width: 1px;
     border-color: Theme.line;
-    HorizontalLayout {
-        padding: 6px;
-        spacing: 2px;
-        for l[i] in [Tr.home, Tr.accounts, Tr.transfer, Tr.history, Tr.settings]: NavItem {
-            idx: i;
-            label: l;
-            on: root.page == i;
-            clicked => {
-                root.go(i);
-            }
+    property <float> t0: Math.max(0, 1 - Math.abs(root.view - 0));
+    property <float> t1: Math.max(0, 1 - Math.abs(root.view - 1));
+    property <float> t2: Math.max(0, 1 - Math.abs(root.view - 2));
+    property <float> t3: Math.max(0, 1 - Math.abs(root.view - 3));
+    property <float> t4: Math.max(0, 1 - Math.abs(root.view - 4));
+    property <[float]> ts: [root.t0, root.t1, root.t2, root.t3, root.t4];
+    property <[float]> cum: [0, root.t0, root.t0 + root.t1, root.t0 + root.t1 + root.t2, root.t0 + root.t1 + root.t2 + root.t3];
+    property <length> unit: (root.width - 12px) / (5 + 1.6 * (root.t0 + root.t1 + root.t2 + root.t3 + root.t4));
+    for l[i] in [Tr.home, Tr.accounts, Tr.transfer, Tr.history, Tr.settings]: NavItem {
+        x: 6px + root.unit * (i + 1.6 * root.cum[i]);
+        y: 6px;
+        width: root.unit * (1 + 1.6 * root.ts[i]);
+        height: parent.height - 12px;
+        idx: i;
+        label: l;
+        amount: root.ts[i];
+        clicked => {
+            root.go(i);
         }
+    }
+}
+
+// One screen of the pager. Slide mode (swipe): pages sit side by side and follow `view`.
+// Morph mode (bottom bar): the old page fades and shrinks while the new one grows in.
+component PageHost inherits Rectangle {
+    in property <int> idx;
+    in property <float> view;
+    in property <int> page;
+    in property <int> prev;
+    in property <bool> morphing;
+    property <float> p: root.prev == root.page ? 1 : Math.min(1, Math.max(0, (root.view - root.prev) / (root.page - root.prev)));
+    x: root.morphing ? 0px : (root.idx - root.view) * root.width;
+    opacity: root.morphing ? (root.idx == root.page ? root.p : 1 - root.p) : 1.0;
+    transform-scale: root.morphing ? (root.idx == root.page ? 0.93 + 0.07 * root.p : 1 - 0.05 * root.p) : 1.0;
+    @children
+}
+
+component LineChart inherits Rectangle {
+    in property <[ChartPt]> pts;
+    in property <[ChartLbl]> lbls;
+    in property <string> income-path;
+    in property <string> expense-path;
+    in property <string> ymax;
+    in property <string> ymid;
+    in property <string> empty-text;
+    border-radius: 20px;
+    background: Theme.header-card;
+    property <length> pl: 60px;
+    property <length> pr: 18px;
+    property <length> pt: 18px;
+    property <length> pb: 30px;
+    property <length> pw: root.width - root.pl - root.pr;
+    property <length> ph: root.pw * 0.36;
+    for g in [0, 1, 2]: Rectangle {
+        x: root.pl;
+        y: root.pt + root.ph * g / 2;
+        width: root.pw;
+        height: 1px;
+        background: #FFFFFF22;
+    }
+    Text {
+        x: 6px;
+        y: root.pt - 7px;
+        width: root.pl - 12px;
+        text: root.ymax;
+        color: Theme.on-header-muted;
+        font-size: 10px;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+
+    Text {
+        x: 6px;
+        y: root.pt + root.ph / 2 - 7px;
+        width: root.pl - 12px;
+        text: root.ymid;
+        color: Theme.on-header-muted;
+        font-size: 10px;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+
+    Text {
+        x: 6px;
+        y: root.pt + root.ph - 7px;
+        width: root.pl - 12px;
+        text: "0";
+        color: Theme.on-header-muted;
+        font-size: 10px;
+        horizontal-alignment: right;
+    }
+
+    Path {
+        x: root.pl;
+        y: root.pt;
+        width: root.pw;
+        height: root.ph;
+        viewbox-width: 1000;
+        viewbox-height: 360;
+        commands: root.income-path;
+        stroke: #3DDC84;
+        stroke-width: 2.5px;
+        stroke-line-join: round;
+    }
+
+    Path {
+        x: root.pl;
+        y: root.pt;
+        width: root.pw;
+        height: root.ph;
+        viewbox-width: 1000;
+        viewbox-height: 360;
+        commands: root.expense-path;
+        stroke: #FF6B6B;
+        stroke-width: 2.5px;
+        stroke-line-join: round;
+    }
+
+    for pt in root.pts: Rectangle {
+        x: root.pl + root.pw * pt.x - 4px;
+        y: root.pt + root.ph * (1 - pt.yi) - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: #3DDC84;
+    }
+    for pt in root.pts: Rectangle {
+        x: root.pl + root.pw * pt.x - 4px;
+        y: root.pt + root.ph * (1 - pt.ye) - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: #FF6B6B;
+    }
+    for l in root.lbls: Text {
+        x: root.pl + root.pw * l.x - 28px;
+        y: root.height - root.pb + 8px;
+        width: 56px;
+        text: l.text;
+        color: Theme.on-header-muted;
+        font-size: 10px;
+        horizontal-alignment: center;
+    }
+    if root.pts.length == 0: Text {
+        text: root.empty-text;
+        color: Theme.on-header-muted;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 
@@ -678,6 +828,27 @@ export component MainWindow inherits Window {
     in-out property <bool> toast-ok: true;
     in-out property <int> lang: 0; // 0 en, 1 id
 
+    // pager: `view` is the animated page position, `page` the target
+    in-out property <float> view: 0;
+    in-out property <duration> view-ms: 320ms;
+    in-out property <int> prev-page: 0;
+    in-out property <bool> nav-mode: false;
+    property <bool> morphing: root.nav-mode && Math.abs(root.view - root.page) > 0.002;
+    animate view {
+        duration: root.view-ms;
+        easing: ease-in-out;
+    }
+
+    // history graph
+    in-out property <bool> graph-show: true;
+    in-out property <int> graph-mode: 0;
+    in property <[ChartPt]> chart-pts;
+    in property <[ChartLbl]> chart-lbls;
+    in property <string> chart-income-path;
+    in property <string> chart-expense-path;
+    in property <string> chart-ymax;
+    in property <string> chart-ymid;
+
     // data
     in property <string> total-text;
     in property <[AccountVM]> accounts;
@@ -738,8 +909,47 @@ export component MainWindow inherits Window {
     callback remove-account(int);
     callback fill-today();
     callback page-opened(int);
+    callback set-graph-show(bool);
+    callback set-graph-mode(int);
     callback export-backup();
     callback import-backup();
+
+    property <length> chart-h: (Math.min(root.width, 520px) - 40px - 78px) * 0.36 + 48px;
+    pure function shown(i: int) -> bool {
+        return root.morphing ? (i == root.page || i == root.prev-page) : Math.abs(i - root.view) < 1.0;
+    }
+
+    // bottom bar: morph to the new page
+    public function goto(i: int) {
+        if (i == root.page) {
+            return;
+        }
+        root.armed-id = -1;
+        root.import-armed = false;
+        root.prev-page = root.page;
+        root.page = i;
+        root.nav-mode = true;
+        root.view-ms = 340ms;
+        root.view = i;
+        root.page-opened(i);
+        if (i == 3) {
+            root.refresh-history();
+        }
+    }
+
+    // swipe: slide to page `i`
+    public function slide-to(i: int) {
+        root.armed-id = -1;
+        root.import-armed = false;
+        root.nav-mode = false;
+        root.page = i;
+        root.view-ms = 280ms;
+        root.view = i;
+        root.page-opened(i);
+        if (i == 3) {
+            root.refresh-history();
+        }
+    }
 
     property <length> top-pad: Math.max(root.safe-area-insets.top, 14px);
     property <[color]> swatches: [#D9F75B, #FFE14D, #FFB020, #FF7A45, #FF4D4F, #FF4D94, #C77DFF, #9B8CFF, #6C7BFF, #3D9BFF, #22C1E6, #1ED6B4, #3DDC84, #FFFFFF, #B8B8C0, #6B6B75, #2B2B31, #8D5B3A];
@@ -763,9 +973,44 @@ export component MainWindow inherits Window {
         x: (parent.width - self.width) / 2;
         width: Math.min(parent.width, 520px);
         height: parent.height;
+        clip: true;
+
+        SwipeGestureHandler {
+            width: parent.width;
+            height: parent.height;
+            enabled: !root.entry-open && !(root.page == 4 && root.settings-page == 2);
+            handle-swipe-left: root.page < 4;
+            handle-swipe-right: root.page > 0;
+            moved => {
+                root.nav-mode = false;
+                root.view-ms = 0ms;
+                root.view = Math.max(0.0, Math.min(4.0, root.page - (self.current-position.x - self.pressed-position.x) / col.width));
+            }
+            swiped => {
+                if (self.current-position.x - self.pressed-position.x < -col.width * 0.22 && root.page < 4) {
+                    root.slide-to(root.page + 1);
+                } else if (self.current-position.x - self.pressed-position.x > col.width * 0.22 && root.page > 0) {
+                    root.slide-to(root.page - 1);
+                } else {
+                    root.view-ms = 260ms;
+                    root.view = root.page;
+                }
+            }
+            cancelled => {
+                root.view-ms = 260ms;
+                root.view = root.page;
+            }
 
         // ===================================================== HOME
-        if root.page == 0: VerticalLayout {
+        if root.shown(0): PageHost {
+            width: parent.width;
+            height: parent.height;
+            idx: 0;
+            view: root.view;
+            page: root.page;
+            prev: root.prev-page;
+            morphing: root.morphing;
+            VerticalLayout {
             padding-top: root.top-pad;
             Rectangle {
                 height: 56px;
@@ -902,8 +1147,7 @@ export component MainWindow inherits Window {
                             txt: Theme.on-accent;
                             font: 14px;
                             clicked => {
-                                root.page = 2;
-                                root.page-opened(2);
+                                root.goto(2);
                             }
                         }
                     }
@@ -948,9 +1192,7 @@ export component MainWindow inherits Window {
                                 x: parent.width - 100px;
                                 width: 100px;
                                 clicked => {
-                                    root.page = 3;
-                                    root.page-opened(3);
-                                    root.refresh-history();
+                                    root.goto(3);
                                 }
                             }
                         }
@@ -976,7 +1218,7 @@ export component MainWindow inherits Window {
                                 width: parent.width - 40px;
                                 text: Tr.add-account;
                                 clicked => {
-                                    root.page = 1;
+                                    root.goto(1);
                                 }
                             }
                         }
@@ -1004,9 +1246,18 @@ export component MainWindow inherits Window {
                 }
             }
         }
+        }
 
         // ===================================================== ACCOUNTS
-        if root.page == 1: VerticalLayout {
+        if root.shown(1): PageHost {
+            width: parent.width;
+            height: parent.height;
+            idx: 1;
+            view: root.view;
+            page: root.page;
+            prev: root.prev-page;
+            morphing: root.morphing;
+            VerticalLayout {
             padding-top: root.top-pad;
             Rectangle {
                 height: 214px;
@@ -1170,9 +1421,18 @@ export component MainWindow inherits Window {
                 }
             }
         }
+        }
 
         // ===================================================== TRANSFER
-        if root.page == 2: VerticalLayout {
+        if root.shown(2): PageHost {
+            width: parent.width;
+            height: parent.height;
+            idx: 2;
+            view: root.view;
+            page: root.page;
+            prev: root.prev-page;
+            morphing: root.morphing;
+            VerticalLayout {
             padding-top: root.top-pad;
             Rectangle {
                 height: 100px;
@@ -1292,12 +1552,21 @@ export component MainWindow inherits Window {
                 }
             }
         }
+        }
 
         // ===================================================== HISTORY
-        if root.page == 3: VerticalLayout {
+        if root.shown(3): PageHost {
+            width: parent.width;
+            height: parent.height;
+            idx: 3;
+            view: root.view;
+            page: root.page;
+            prev: root.prev-page;
+            morphing: root.morphing;
+            VerticalLayout {
             padding-top: root.top-pad;
             Rectangle {
-                height: 152px;
+                height: root.graph-show ? 152px + root.chart-h + 8px : 152px;
                 Text {
                     x: 20px;
                     y: 8px;
@@ -1309,9 +1578,23 @@ export component MainWindow inherits Window {
                     vertical-alignment: center;
                 }
 
+                if root.graph-show: LineChart {
+                    x: 20px;
+                    y: 56px;
+                    width: parent.width - 40px;
+                    height: root.chart-h;
+                    pts: root.chart-pts;
+                    lbls: root.chart-lbls;
+                    income-path: root.chart-income-path;
+                    expense-path: root.chart-expense-path;
+                    ymax: root.chart-ymax;
+                    ymid: root.chart-ymid;
+                    empty-text: Tr.no-data;
+                }
+
                 Rectangle {
                     x: 20px;
-                    y: 64px;
+                    y: root.graph-show ? 56px + root.chart-h + 8px : 64px;
                     width: (parent.width - 52px) / 2;
                     height: 72px;
                     border-radius: 20px;
@@ -1339,7 +1622,7 @@ export component MainWindow inherits Window {
 
                 Rectangle {
                     x: 32px + (parent.width - 52px) / 2;
-                    y: 64px;
+                    y: root.graph-show ? 56px + root.chart-h + 8px : 64px;
                     width: (parent.width - 52px) / 2;
                     height: 72px;
                     border-radius: 20px;
@@ -1472,9 +1755,18 @@ export component MainWindow inherits Window {
                 }
             }
         }
+        }
 
         // ===================================================== SETTINGS
-        if root.page == 4: VerticalLayout {
+        if root.shown(4): PageHost {
+            width: parent.width;
+            height: parent.height;
+            idx: 4;
+            view: root.view;
+            page: root.page;
+            prev: root.prev-page;
+            morphing: root.morphing;
+            VerticalLayout {
             padding-top: root.top-pad;
             Rectangle {
                 height: 100px;
@@ -1504,7 +1796,7 @@ export component MainWindow inherits Window {
                     x: root.settings-page != 0 ? 72px : 20px;
                     y: 8px;
                     height: 40px;
-                    text: root.settings-page == 2 ? Tr.personalize : root.settings-page == 3 ? Tr.language : root.settings-page == 4 ? Tr.quick-amounts : root.settings-page == 5 ? Tr.backup : Tr.settings;
+                    text: root.settings-page == 2 ? Tr.personalize : root.settings-page == 3 ? Tr.language : root.settings-page == 4 ? Tr.quick-amounts : root.settings-page == 5 ? Tr.backup : root.settings-page == 6 ? Tr.graph : Tr.settings;
                     color: Theme.on-header;
                     font-size: 24px;
                     font-weight: 800;
@@ -1536,6 +1828,13 @@ export component MainWindow inherits Window {
                                 text: Tr.language;
                                 clicked => {
                                     root.settings-page = 3;
+                                }
+                            }
+
+                            MenuRow {
+                                text: Tr.graph;
+                                clicked => {
+                                    root.settings-page = 6;
                                 }
                             }
 
@@ -1732,6 +2031,51 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        // ---- graph
+                        if root.settings-page == 6: VerticalLayout {
+                            spacing: 12px;
+                            Cap {
+                                text: Tr.graph-show;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                PButton {
+                                    text: Tr.on;
+                                    height: 58px;
+                                    fill: root.graph-show ? Theme.accent : Theme.field;
+                                    txt: root.graph-show ? Theme.on-accent : Theme.text;
+                                    clicked => {
+                                        root.set-graph-show(true);
+                                    }
+                                }
+
+                                PButton {
+                                    text: Tr.off;
+                                    height: 58px;
+                                    fill: !root.graph-show ? Theme.accent : Theme.field;
+                                    txt: !root.graph-show ? Theme.on-accent : Theme.text;
+                                    clicked => {
+                                        root.set-graph-show(false);
+                                    }
+                                }
+                            }
+
+                            Cap {
+                                text: Tr.graph-period;
+                            }
+
+                            for g[i] in [Tr.g-daily, Tr.g-monthly, Tr.g-yearly]: PButton {
+                                text: g;
+                                height: 58px;
+                                fill: root.graph-mode == i ? Theme.accent : Theme.field;
+                                txt: root.graph-mode == i ? Theme.on-accent : Theme.text;
+                                clicked => {
+                                    root.set-graph-mode(i);
+                                }
+                            }
+                        }
+
                         // ---- quick amounts
                         if root.settings-page == 4: VerticalLayout {
                             spacing: 12px;
@@ -1797,21 +2141,18 @@ export component MainWindow inherits Window {
                 }
             }
         }
+        }
+
+        }
 
         // ===================================================== NAV
         NavBar {
             x: 16px;
             y: parent.height - 82px;
             width: parent.width - 32px;
-            page: root.page;
+            view: root.view;
             go(i) => {
-                root.page = i;
-                root.armed-id = -1;
-                root.import-armed = false;
-                root.page-opened(i);
-                if (i == 3) {
-                    root.refresh-history();
-                }
+                root.goto(i);
             }
         }
 
@@ -1992,13 +2333,20 @@ export component MainWindow inherits Window {
                                         root.entry-note = root.entry-note == "" ? Tr.salary : root.entry-note + ", " + Tr.salary;
                                     }
                                 }
+
+                                Chip {
+                                    text: Tr.cat-other;
+                                    clicked => {
+                                        root.entry-note = root.entry-note == "" ? Tr.cat-other : root.entry-note + ", " + Tr.cat-other;
+                                    }
+                                }
                             }
                         }
                         if !root.entry-income: Flickable {
                             height: 44px;
                             HorizontalLayout {
                                 spacing: 8px;
-                                for cat in [Tr.cat-food, Tr.cat-play, Tr.cat-shop, Tr.cat-topup, Tr.cat-game]: Chip {
+                                for cat in [Tr.cat-food, Tr.cat-play, Tr.cat-shop, Tr.cat-topup, Tr.cat-game, Tr.cat-other]: Chip {
                                     text: cat;
                                     clicked => {
                                         root.entry-note = root.entry-note == "" ? cat : root.entry-note + ", " + cat;

@@ -31,8 +31,15 @@ Buka **Settings > Backup & transfer**. Isi kata sandi (minimal 6 karakter), teka
 ## Keamanan
 - **Tanpa passcode** agar aplikasi cepat dibuka. Data tetap terenkripsi (XChaCha20-Poly1305) dengan kunci acak yang disimpan di penyimpanan terproteksi Android Keystore. Konsekuensinya: siapa pun yang bisa membuka ponsel Anda bisa membuka aplikasi ini. Gunakan kunci layar ponsel.
 - Di PC kunci disimpan di berkas `vtm.key` di samping data (hanya mencegah orang awam membaca). Gunakan password akun Windows dan enkripsi disk (BitLocker) untuk perlindungan nyata.
-- Aplikasi **tidak punya izin INTERNET**, jadi data tidak bisa keluar dari ponsel. Backup cloud Android dimatikan. Layar dilindungi dari screenshot dan thumbnail recents.
+- Aplikasi **tidak punya izin INTERNET**, jadi data tidak bisa keluar dari ponsel. Backup cloud Android dimatikan. Screenshot diizinkan (tidak diblokir).
 - Berkas backup dienkripsi dengan kata sandi (Argon2id + XChaCha20-Poly1305). Kata sandi yang lupa tidak bisa dipulihkan.
 - Semua input divalidasi. Gambar logo/latar didekode dengan batas ukuran lalu di-encode ulang. Data dari widget divalidasi ulang sebelum dipakai.
 - Pada sebagian HP, Android Keystore gagal membuat kunci. Dalam kasus itu aplikasi tetap berjalan dengan menyimpan kunci di penyimpanan privat aplikasi (terisolasi oleh Android, tetapi tanpa perlindungan perangkat keras Keystore). Jika aplikasi gagal membuka data, layar menampilkan alasan teknisnya.
 - Jika data aplikasi Android dihapus (Clear data/copot pasang), kunci ikut hilang dan data tidak bisa dibuka. Buat backup secara berkala.
+
+
+## Update: transisi, grafik, widget
+- **Navigasi:** tombol bawah memakai transisi morph (pil bergeser dan halaman memudar/membesar); geser layar kiri/kanan untuk pindah halaman dengan animasi slide. Swipe dimatikan di halaman Personalize supaya penggeser warna tetap nyaman dipakai.
+- **Grafik Riwayat:** garis hijau = pemasukan, merah = pengeluaran. Hanya hari/bulan/tahun yang punya data yang muncul, jadi sumbu horizontal bertambah sendiri. Atur di Settings > Graph (tampil/sembunyi dan harian/bulanan/tahunan). Harian dan bulanan mengikuti tahun (dan bulan) yang dipilih di filter Riwayat; tahunan memakai semua data.
+- **Keterangan:** chip "Other/Lainnya" ada di input pemasukan dan pengeluaran, juga di dialog widget.
+- **Widget:** warnanya mengikuti warna aksen di Personalize (berubah saat aplikasi dibuka dan warna dipilih). Tombol mata sekarang membuka activity tak terlihat, bukan broadcast, karena HyperOS/MIUI membuang broadcast ke aplikasi yang tidak sedang berjalan.

@@ -1,41 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:padding="8dp" android:background="@drawable/widget_bg">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.3" android:orientation="horizontal">
-        <LinearLayout android:id="@+id/open_app" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:gravity="center_vertical">
-            <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" />
-            <TextView android:id="@+id/total" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="26sp" android:textStyle="bold" android:singleLine="true" />
-        </LinearLayout>
-        <ImageButton android:id="@+id/btn_eye" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_vertical" android:background="@drawable/eye_bg" android:src="@drawable/ic_eye_off" android:contentDescription="show/hide" />
-    </LinearLayout>
+    <ImageView android:id="@+id/bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_r26" android:tint="#D9F75B" />
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp" android:orientation="horizontal">
-        <LinearLayout android:id="@+id/tile1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-            android:layout_marginEnd="4dp" android:orientation="vertical" android:padding="4dp" android:background="@drawable/tile_bg" android:visibility="gone">
-            <TextView android:id="@+id/name1" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
-            <TextView android:id="@+id/amt1" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
-        </LinearLayout>
-        <LinearLayout android:id="@+id/tile2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-            android:layout_marginEnd="4dp" android:orientation="vertical" android:padding="4dp" android:background="@drawable/tile_bg" android:visibility="gone">
-            <TextView android:id="@+id/name2" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
-            <TextView android:id="@+id/amt2" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
-        </LinearLayout>
-        <LinearLayout android:id="@+id/tile3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-            android:layout_marginEnd="4dp" android:orientation="vertical" android:padding="4dp" android:background="@drawable/tile_bg" android:visibility="gone">
-            <TextView android:id="@+id/name3" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
-            <TextView android:id="@+id/amt3" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
-        </LinearLayout>
-        <LinearLayout android:id="@+id/tile4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-            android:layout_marginEnd="4dp" android:orientation="vertical" android:padding="4dp" android:background="@drawable/tile_bg" android:visibility="gone">
-            <TextView android:id="@+id/name4" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
-            <TextView android:id="@+id/amt4" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
-        </LinearLayout>
-    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp">
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="0.9" android:layout_marginTop="6dp" android:orientation="horizontal">
-        <TextView android:id="@+id/btn_in" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="6dp" android:gravity="center" android:background="@drawable/btn_in_bg" android:textColor="#D9F75B" android:textSize="13sp" android:textStyle="bold" />
-        <TextView android:id="@+id/btn_out" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:background="@drawable/btn_out_bg" android:textColor="#000000" android:textSize="13sp" android:textStyle="bold" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.3" android:orientation="horizontal">
+            <LinearLayout android:id="@+id/open_app" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:gravity="center_vertical">
+                <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" />
+                <TextView android:id="@+id/total" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="26sp" android:textStyle="bold" android:singleLine="true" />
+            </LinearLayout>
+            <FrameLayout android:id="@+id/btn_eye" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center_vertical" android:contentDescription="show/hide">
+                <ImageView android:id="@+id/eye_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_r22" android:tint="#26000000" />
+                <ImageView android:id="@+id/eye_icon" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="10dp" android:src="@drawable/ic_eye_off" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp" android:orientation="horizontal">
+        <FrameLayout android:id="@+id/tile1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="4dp" android:visibility="gone">
+            <ImageView android:id="@+id/tile1_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_r14" android:tint="#26000000" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="4dp">
+                <TextView android:id="@+id/name1" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
+                <TextView android:id="@+id/amt1" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
+            </LinearLayout>
+        </FrameLayout>
+        <FrameLayout android:id="@+id/tile2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="4dp" android:visibility="gone">
+            <ImageView android:id="@+id/tile2_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_r14" android:tint="#26000000" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="4dp">
+                <TextView android:id="@+id/name2" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
+                <TextView android:id="@+id/amt2" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
+            </LinearLayout>
+        </FrameLayout>
+        <FrameLayout android:id="@+id/tile3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="4dp" android:visibility="gone">
+            <ImageView android:id="@+id/tile3_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_r14" android:tint="#26000000" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="4dp">
+                <TextView android:id="@+id/name3" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
+                <TextView android:id="@+id/amt3" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
+            </LinearLayout>
+        </FrameLayout>
+        <FrameLayout android:id="@+id/tile4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="4dp" android:visibility="gone">
+            <ImageView android:id="@+id/tile4_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_r14" android:tint="#26000000" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="4dp">
+                <TextView android:id="@+id/name4" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" />
+                <TextView android:id="@+id/amt4" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#000000" android:textSize="12sp" android:textStyle="bold" android:singleLine="true" />
+            </LinearLayout>
+        </FrameLayout>
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="0.9" android:layout_marginTop="6dp" android:orientation="horizontal">
+            <FrameLayout android:id="@+id/btn_in" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="6dp">
+                <ImageView android:id="@+id/btn_in_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_r20" android:tint="#111111" />
+                <TextView android:id="@+id/btn_in_t" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#D9F75B" android:textSize="13sp" android:textStyle="bold" />
+            </FrameLayout>
+            <FrameLayout android:id="@+id/btn_out" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1">
+                <ImageView android:id="@+id/btn_out_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_ring20" android:tint="#111111" />
+                <TextView android:id="@+id/btn_out_t" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#000000" android:textSize="13sp" android:textStyle="bold" />
+            </FrameLayout>
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

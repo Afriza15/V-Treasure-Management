@@ -68,6 +68,15 @@ pub fn apply_tr(ui: &MainWindow, lang: Lang) {
     tr.set_cat_topup(t(lang, "cat_topup").into());
     tr.set_cat_game(t(lang, "cat_game").into());
     tr.set_salary(t(lang, "salary").into());
+    tr.set_cat_other(t(lang, "cat_other").into());
+    tr.set_graph(t(lang, "graph").into());
+    tr.set_graph_show(t(lang, "graph_show").into());
+    tr.set_graph_period(t(lang, "graph_period").into());
+    tr.set_g_daily(t(lang, "g_daily").into());
+    tr.set_g_monthly(t(lang, "g_monthly").into());
+    tr.set_g_yearly(t(lang, "g_yearly").into());
+    tr.set_on(t(lang, "on").into());
+    tr.set_off(t(lang, "off").into());
     tr.set_transfer_label(t(lang, "transfer_label").into());
     tr.set_income_total(t(lang, "income_total").into());
     tr.set_expense_total(t(lang, "expense_total").into());

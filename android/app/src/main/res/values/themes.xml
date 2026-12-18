@@ -9,4 +9,8 @@
         <item name="android:windowMinWidthMajor">92%</item>
         <item name="android:windowMinWidthMinor">92%</item>
     </style>
+    <!-- Invisible trampoline used by the widget eye button -->
+    <style name="Theme.VTM.Trampoline" parent="android:Theme.NoDisplay">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>
