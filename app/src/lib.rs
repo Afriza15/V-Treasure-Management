@@ -120,6 +120,49 @@ fn toast(ui: &MainWindow, key: &str, ok: bool) {
     });
 }
 
+/// Decode an untrusted image with size limits.
+fn decode_limited(bytes: &[u8]) -> Option<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(6000);
+    limits.max_image_height = Some(6000);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
+/// Centre-crop to a square, shrink to `size` px and cut a circle with a soft edge, so a logo
+/// always fills the round badge (no empty corners, whatever shape the picture was).
+fn circle_logo(img: image::DynamicImage, size: u32) -> image::RgbaImage {
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h).max(1);
+    let square = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+    let mut out = square.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let r = size as f32 / 2.0;
+    for (x, y, p) in out.enumerate_pixels_mut() {
+        let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+        let a = (r - d + 0.5).clamp(0.0, 1.0);
+        p.0[3] = (p.0[3] as f32 * a) as u8;
+    }
+    out
+}
+
+/// A picked account logo, stored as a 128 px round PNG.
+fn normalize_logo(bytes: &[u8]) -> Option<Vec<u8>> {
+    let img = decode_limited(bytes)?;
+    let mut out = Vec::new();
+    circle_logo(img, 128).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(out)
+}
+
+/// Logo for display. Older square logos that are already saved get rounded here too.
+fn to_slint_logo(bytes: &[u8]) -> Option<Image> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let rgba = circle_logo(img, 128);
+    let (w, h) = rgba.dimensions();
+    Some(Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h)))
+}
+
 /// Decode an untrusted image with size limits, shrink it and re-encode it.
 /// Re-encoding strips metadata and any bytes appended after the image data.
 fn normalize_image(bytes: &[u8], max_dim: u32, as_jpeg: bool) -> Option<Vec<u8>> {
@@ -235,14 +278,15 @@ fn account_vms(ui: &MainWindow, l: &Ledger) -> Vec<AccountVM> {
     l.accounts
         .iter()
         .enumerate()
-        .map(|(i, a)| {
-            let logo = a.logo.as_deref().and_then(to_slint_image);
+        .map(|(_i, a)| {
+            let logo = a.logo.as_deref().and_then(to_slint_logo);
             let share = if l.total() > 0 { a.balance as f64 / total } else { 0.0 };
-            let (r, g, b) = DIST_COLORS[i % DIST_COLORS.len()];
+            let (r, g, b) = DIST_COLORS[(a.id as usize).saturating_sub(1) % DIST_COLORS.len()];
             let vm = AccountVM {
                 id: a.id as i32,
                 name: a.name.as_str().into(),
                 kind: t(lang, if a.kind == AccountKind::Cash { "cash" } else { "ewallet" }).into(),
+                kind_id: if a.kind == AccountKind::Cash { 0 } else { 1 },
                 balance: money::format_rp(a.balance).into(),
                 short: money::format_plain(a.balance).into(),
                 has_logo: logo.is_some(),
@@ -379,6 +423,15 @@ fn refresh(ui: &MainWindow, l: &Ledger) {
             .collect(),
     ));
     ui.set_recent(model(tx_vms(ui, l, &l.recent(8))));
+    ui.set_default_income(l.default_account(true).map_or(-1, |i| i as i32));
+    ui.set_default_expense(l.default_account(false).map_or(-1, |i| i as i32));
+    ui.set_pots(model(
+        l.savings
+            .iter()
+            .map(|p| PotVM { id: p.id as i32, name: p.name.as_str().into(), amount: money::format_rp(p.amount).into() })
+            .collect(),
+    ));
+    ui.set_savings_total_text(money::format_rp(l.savings_total()).into());
     refresh_history(ui, l);
 
     // keep selections valid
@@ -494,7 +547,7 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
                     return;
                 }
                 match kind {
-                    0 => match normalize_image(&data, 128, false) {
+                    0 => match normalize_logo(&data) {
                         Some(png) => {
                             s.pending_logo = Some(png);
                             ui.set_new_logo_ready(true);
@@ -541,6 +594,11 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
             let ui = weak.upgrade().unwrap();
             // the date field is pre-filled with today's date each time the form opens
             ui.set_entry_date(today().to_string().into());
+            // ... and the account starts on the default chosen in Settings (income / expense)
+            let d = if ui.get_entry_income() { ui.get_default_income() } else { ui.get_default_expense() };
+            if d >= 0 {
+                ui.set_entry_account(d);
+            }
         });
         let weak = ui.as_weak();
         ui.on_page_opened(move |page| {
@@ -775,6 +833,88 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
             }
         });
         let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_move_account(move |from, to| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            if from >= 0 && to >= 0 && l.move_account(from as usize, to as usize) && from != to {
+                commit(&ui, &mut s);
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_save_account_edit(move || {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            let id = ui.get_edit_id() as u32;
+            let kind = if ui.get_edit_kind() == 0 { AccountKind::Cash } else { AccountKind::Ewallet };
+            let res = l.rename_account(id, &ui.get_edit_name()).and_then(|_| l.set_account_kind(id, kind));
+            match res {
+                Ok(()) => {
+                    ui.set_edit_open(false);
+                    if commit(&ui, &mut s) {
+                        toast(&ui, "saved", true);
+                    }
+                }
+                Err(e) => toast(&ui, err_key(&e), false),
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_set_default_account(move |income, id| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            if l.set_default_account(income, Some(id as u32)).is_ok() {
+                commit(&ui, &mut s);
+                // the open form (if any) follows the new default right away
+                if income == ui.get_entry_income() {
+                    ui.set_entry_account(id);
+                }
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_add_pot(move || {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            let amount = if ui.get_pot_amount().trim().is_empty() { Some(0) } else { money::parse_amount(&ui.get_pot_amount()) };
+            let Some(amount) = amount else { return toast(&ui, "err_amount", false) };
+            match l.add_pot(&ui.get_pot_name(), amount) {
+                Ok(_) => {
+                    ui.set_pot_name(SharedString::new());
+                    ui.set_pot_amount(SharedString::new());
+                    if commit(&ui, &mut s) {
+                        toast(&ui, "saved", true);
+                    }
+                }
+                Err(e) => toast(&ui, err_key(&e), false),
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_pot_change(move |id, text, add| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            let Some(v) = money::parse_amount(&text).filter(|v| *v > 0) else { return toast(&ui, "err_amount", false) };
+            match l.pot_change(id as u32, if add { v } else { -v }) {
+                Ok(()) => {
+                    if commit(&ui, &mut s) {
+                        toast(&ui, "saved", true);
+                    }
+                }
+                Err(e) => toast(&ui, err_key(&e), false),
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_remove_pot(move |id| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            if l.remove_pot(id as u32) {
+                commit(&ui, &mut s);
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
         ui.on_remove_account(move |id| {
             let ui = weak.upgrade().unwrap();
             let mut s = st.borrow_mut();
@@ -823,11 +963,15 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
             if let Some(l) = s.ledger.as_mut() {
                 if l.accounts.is_empty() {
                     let d = today();
-                    let png = normalize_image(&dev_logo(), 128, false);
+                    let png = normalize_logo(&dev_logo());
                     let c = l.add_account("Cash", AccountKind::Cash, 350_000, None).unwrap();
                     let g = l.add_account("GoPay", AccountKind::Ewallet, 1_250_000, png).unwrap();
                     let o = l.add_account("OVO", AccountKind::Ewallet, 87_500, None).unwrap();
                     let _ = l.add_account("DANA", AccountKind::Ewallet, 420_000, None);
+                    let _ = l.add_pot("Emergency fund", 2_500_000);
+                    let _ = l.add_pot("Holiday", 750_000);
+                    let _ = l.set_default_account(true, Some(g));
+                    let _ = l.set_default_account(false, Some(o));
                     let _ = l.add_income(c, 500_000, d, "Salary");
                     let _ = l.add_expense(g, 45_000, d, "Food/Drink, Game");
                     let _ = l.add_expense(o, 20_000, d, "TopUp");
@@ -866,6 +1010,17 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
         if std::env::var("VTM_DEV_ENTRY").is_ok() {
             ui.set_entry_income(std::env::var("VTM_DEV_ENTRY").unwrap() != "expense");
             ui.set_entry_open(true);
+            ui.invoke_open_entry();
+        }
+        if let Ok(v) = std::env::var("VTM_DEV_OVERLAY") {
+            if v == "savings" {
+                ui.set_savings_open(true);
+            } else if v == "edit" {
+                ui.set_edit_id(2);
+                ui.set_edit_name("GoPay".into());
+                ui.set_edit_kind(1);
+                ui.set_edit_open(true);
+            }
         }
         if let Ok(v) = std::env::var("VTM_DEV_ACCENT") {
             if let Ok(rgb) = u32::from_str_radix(&v, 16) {
@@ -897,4 +1052,26 @@ fn android_main(app: slint::android::AndroidApp) {
     let dir = app.internal_data_path().unwrap_or_else(|| PathBuf::from("."));
     slint::android::init(app).unwrap();
     let _ = run(dir);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logos_are_cropped_square_and_round() {
+        // a wide, fully opaque red picture
+        let wide = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(300, 100, image::Rgba([255, 0, 0, 255])));
+        let out = circle_logo(wide, 128);
+        assert_eq!(out.dimensions(), (128, 128));
+        assert_eq!(out.get_pixel(64, 64).0[3], 255, "centre is opaque");
+        assert_eq!(out.get_pixel(1, 1).0[3], 0, "corner is cut away");
+        assert_eq!(out.get_pixel(126, 126).0[3], 0);
+        assert_eq!(out.get_pixel(64, 1).0[3] > 0, true, "edge midpoints stay inside the circle");
+        // stored form is a PNG that still decodes
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(out).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert!(normalize_logo(&png).is_some());
+        assert!(normalize_logo(b"not an image").is_none());
+    }
 }

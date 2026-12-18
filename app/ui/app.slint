@@ -6,6 +6,7 @@ export struct AccountVM {
     id: int,
     name: string,
     kind: string,
+    kind-id: int,
     balance: string,
     short: string,
     has-logo: bool,
@@ -24,6 +25,12 @@ export struct TxVM {
     amount: string,
     kind: int, // 0 income, 1 expense, 2 transfer
     deletable: bool,
+}
+
+export struct PotVM {
+    id: int,
+    name: string,
+    amount: string,
 }
 
 export struct ChartPt {
@@ -71,17 +78,13 @@ component Logo inherits Rectangle {
     height: root.size;
     border-radius: root.size / 2;
     clip: true;
-    background: root.acc.color;
-    if root.acc.has-logo: Rectangle {
-        background: #FFFFFF;
-        Image {
-            source: root.acc.logo;
-            width: parent.width * 0.78;
-            height: parent.height * 0.78;
-            x: parent.width * 0.11;
-            y: parent.height * 0.11;
-            image-fit: contain;
-        }
+    background: root.acc.has-logo ? transparent : root.acc.color;
+    // logos are cropped to a circle when picked, so the picture fills the badge edge to edge
+    if root.acc.has-logo: Image {
+        source: root.acc.logo;
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
     }
     if !root.acc.has-logo: Text {
         text: root.acc.initial;
@@ -92,6 +95,19 @@ component Logo inherits Rectangle {
         vertical-alignment: center;
     }
 }
+
+component Backdrop inherits Rectangle {
+        background: Theme.bg-kind == 1 ? @linear-gradient(160deg, #3A2FA8 0%, #0B0B0C 65%) : Theme.bg-kind == 2 ? @linear-gradient(160deg, #0E6B5C 0%, #0B0B0C 65%) : Theme.bg-kind == 3 ? @linear-gradient(160deg, #B5452E 0%, #0B0B0C 65%) : Theme.bg-kind == 4 ? @linear-gradient(160deg, #1D4ED8 0%, #7C3AED 45%, #0B0B0C 100%) : #0B0B0C;
+        if Theme.bg-kind == 99: Image {
+            source: Theme.bg-image;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+        if Theme.bg-kind == 99: Rectangle {
+            background: #00000055;
+        }
+    }
 
 component PButton inherits Rectangle {
     in property <string> text;
@@ -468,18 +484,18 @@ component NavItem inherits Rectangle {
 }
 
 component NavBar inherits Rectangle {
-    in property <float> view; // animated page position 0..4: the pill slides and grows to follow it
+    in property <[float]> amounts; // 0..1 per item: the pill grows on one item while it shrinks on another
     callback go(int);
     height: 64px;
     border-radius: 32px;
     background: Theme.sheet;
     border-width: 1px;
     border-color: Theme.line;
-    property <float> t0: Math.max(0, 1 - Math.abs(root.view - 0));
-    property <float> t1: Math.max(0, 1 - Math.abs(root.view - 1));
-    property <float> t2: Math.max(0, 1 - Math.abs(root.view - 2));
-    property <float> t3: Math.max(0, 1 - Math.abs(root.view - 3));
-    property <float> t4: Math.max(0, 1 - Math.abs(root.view - 4));
+    property <float> t0: root.amounts[0];
+    property <float> t1: root.amounts[1];
+    property <float> t2: root.amounts[2];
+    property <float> t3: root.amounts[3];
+    property <float> t4: root.amounts[4];
     property <[float]> ts: [root.t0, root.t1, root.t2, root.t3, root.t4];
     property <[float]> cum: [0, root.t0, root.t0 + root.t1, root.t0 + root.t1 + root.t2, root.t0 + root.t1 + root.t2 + root.t3];
     property <length> unit: (root.width - 12px) / (5 + 1.6 * (root.t0 + root.t1 + root.t2 + root.t3 + root.t4));
@@ -700,21 +716,86 @@ component MiniAcc inherits Rectangle {
 component AccountCard inherits Rectangle {
     in property <AccountVM> acc;
     in property <bool> hidden;
+    in property <bool> dragging: false;
     callback set-balance(string);
     callback remove();
-    height: 170px;
+    callback edit();
+    callback drag-start();
+    callback drag-move(length);
+    callback drag-end();
+    height: 190px;
     border-radius: 24px;
     background: Theme.field;
+    border-width: root.dragging ? 2px : 0px;
+    border-color: Theme.accent;
+
+    // drag handle (three bars): hold it and move the card up or down
+    Rectangle {
+        x: 6px;
+        y: 4px;
+        width: 64px;
+        height: 38px;
+        for k in [0, 1, 2]: Rectangle {
+            x: 20px;
+            y: 12px + k * 6px;
+            width: 24px;
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.muted;
+        }
+        handle := TouchArea {
+            mouse-cursor: grab;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    root.drag-start();
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    root.drag-end();
+                }
+            }
+            moved => {
+                root.drag-move(self.mouse-y - self.pressed-y);
+            }
+        }
+    }
+
+    // edit (pencil)
+    Rectangle {
+        x: parent.width - 16px - 36px;
+        y: 4px;
+        width: 36px;
+        height: 36px;
+        border-radius: 18px;
+        background: Theme.sheet;
+        Path {
+            x: 9px;
+            y: 9px;
+            width: 18px;
+            height: 18px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M4 20 L5 15 L16 4 L20 8 L9 19 Z M13.5 6.5 L17.5 10.5";
+            stroke: Theme.text;
+            stroke-width: 2px;
+            fill: transparent;
+        }
+
+        TouchArea {
+            clicked => {
+                root.edit();
+            }
+        }
+    }
+
     Logo {
         x: 16px;
-        y: 16px;
+        y: 48px;
         size: 48px;
         acc: root.acc;
     }
 
     Text {
         x: 76px;
-        y: 17px;
+        y: 49px;
         width: parent.width - 76px - 150px;
         text: root.acc.name;
         color: Theme.text;
@@ -725,7 +806,7 @@ component AccountCard inherits Rectangle {
 
     Text {
         x: 76px;
-        y: 41px;
+        y: 73px;
         width: parent.width - 76px - 150px;
         text: root.acc.kind + "  -  " + root.acc.pct;
         color: Theme.muted;
@@ -735,7 +816,7 @@ component AccountCard inherits Rectangle {
 
     Text {
         x: parent.width - 166px;
-        y: 16px;
+        y: 48px;
         width: 150px;
         height: 48px;
         text: root.hidden ? "Rp ......" : root.acc.balance;
@@ -749,7 +830,7 @@ component AccountCard inherits Rectangle {
 
     Rectangle {
         x: 16px;
-        y: 76px;
+        y: 108px;
         width: parent.width - 32px;
         height: 8px;
         border-radius: 4px;
@@ -764,7 +845,7 @@ component AccountCard inherits Rectangle {
 
     bal := Field {
         x: 16px;
-        y: 100px;
+        y: 128px;
         width: parent.width - 16px - 16px - 76px - 8px - 44px - 8px;
         height: 52px;
         fill: Theme.sheet;
@@ -774,7 +855,7 @@ component AccountCard inherits Rectangle {
 
     PButton {
         x: bal.x + bal.width + 8px;
-        y: 100px;
+        y: 128px;
         width: 76px;
         height: 52px;
         text: Tr.set-btn;
@@ -787,7 +868,7 @@ component AccountCard inherits Rectangle {
 
     Rectangle {
         x: parent.width - 16px - 44px;
-        y: 100px;
+        y: 128px;
         width: 44px;
         height: 52px;
         border-radius: 26px;
@@ -805,6 +886,105 @@ component AccountCard inherits Rectangle {
             clicked => {
                 root.remove();
             }
+        }
+    }
+}
+
+component PotCard inherits Rectangle {
+    in property <PotVM> pot;
+    in property <bool> hidden;
+    callback change(string, bool);
+    callback remove();
+    height: 136px;
+    border-radius: 24px;
+    background: Theme.field;
+    Text {
+        x: 18px;
+        y: 14px;
+        width: parent.width - 18px - 150px - 56px;
+        height: 36px;
+        text: root.pot.name;
+        color: Theme.text;
+        font-size: 17px;
+        font-weight: 800;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Text {
+        x: parent.width - 150px - 52px;
+        y: 14px;
+        width: 150px;
+        height: 36px;
+        text: root.hidden ? "Rp ......" : root.pot.amount;
+        color: Theme.text;
+        font-size: 17px;
+        font-weight: 800;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Rectangle {
+        x: parent.width - 16px - 34px;
+        y: 15px;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: Theme.expense.with-alpha(0.15);
+        Text {
+            text: "x";
+            color: Theme.expense;
+            font-size: 16px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        TouchArea {
+            clicked => {
+                root.remove();
+            }
+        }
+    }
+
+    amt := Field {
+        x: 16px;
+        y: 68px;
+        width: parent.width - 32px - 2 * 92px - 16px;
+        height: 52px;
+        fill: Theme.sheet;
+        placeholder: Tr.amount;
+        input-type: InputType.number;
+    }
+
+    PButton {
+        x: amt.x + amt.width + 8px;
+        y: 68px;
+        width: 92px;
+        height: 52px;
+        text: "+ " + Tr.pot-add;
+        font: 13px;
+        fill: Theme.income;
+        txt: #FFFFFF;
+        clicked => {
+            root.change(amt.text, true);
+            amt.text = "";
+        }
+    }
+
+    PButton {
+        x: amt.x + amt.width + 8px + 92px + 8px;
+        y: 68px;
+        width: 92px;
+        height: 52px;
+        text: "- " + Tr.pot-take;
+        font: 13px;
+        fill: Theme.expense;
+        txt: #FFFFFF;
+        clicked => {
+            root.change(amt.text, false);
+            amt.text = "";
         }
     }
 }
@@ -838,6 +1018,49 @@ export component MainWindow inherits Window {
         duration: root.view-ms;
         easing: ease-in-out;
     }
+
+    // swipe direction lock + vertical-scroll guard
+    in-out property <bool> hlock: false;
+    in-out property <bool> vlock: false;
+    Timer {
+        interval: 350ms;
+        running: root.vlock;
+        triggered => {
+            root.vlock = false;
+        }
+    }
+
+    // nav bar: while the bottom bar morphs, the old item shrinks and the new one grows (no sweep through
+    // the pages in between)
+    property <float> nav-p: root.prev-page == root.page ? 1.0 : Math.min(1.0, Math.max(0.0, (root.view - root.prev-page) / (root.page - root.prev-page)));
+    pure function na(i: int) -> float {
+        return root.morphing ? (i == root.page ? root.nav-p : (i == root.prev-page ? 1.0 - root.nav-p : 0.0)) : Math.max(0.0, 1.0 - Math.abs(root.view - i));
+    }
+
+    // account list: edit sheet, drag and drop
+    in-out property <bool> edit-open: false;
+    in-out property <int> edit-id: -1;
+    in-out property <string> edit-name;
+    in-out property <int> edit-kind: 0;
+    in-out property <int> drag-idx: -1;
+    in-out property <length> drag-dy: 0px;
+    property <int> drag-tgt: Math.max(0, Math.min(root.accounts.length - 1, root.drag-idx + Math.round(root.drag-dy / 204px)));
+
+    // default account for income / expense (-1 = none)
+    in property <int> default-income: -1;
+    in property <int> default-expense: -1;
+
+    // savings page (reached from the Accounts page, not part of the bottom bar)
+    in-out property <bool> savings-open: false;
+    property <float> savings-t: root.savings-open ? 1.0 : 0.0;
+    animate savings-t {
+        duration: 300ms;
+        easing: ease-in-out;
+    }
+    in property <[PotVM]> pots;
+    in property <string> savings-total-text;
+    in-out property <string> pot-name;
+    in-out property <string> pot-amount;
 
     // history graph
     in-out property <bool> graph-show: true;
@@ -909,6 +1132,12 @@ export component MainWindow inherits Window {
     callback remove-account(int);
     callback fill-today();
     callback page-opened(int);
+    callback move-account(int, int);
+    callback save-account-edit();
+    callback set-default-account(bool, int);
+    callback add-pot();
+    callback pot-change(int, string, bool);
+    callback remove-pot(int);
     callback set-graph-show(bool);
     callback set-graph-mode(int);
     callback export-backup();
@@ -921,6 +1150,8 @@ export component MainWindow inherits Window {
 
     // bottom bar: morph to the new page
     public function goto(i: int) {
+        root.savings-open = false;
+        root.edit-open = false;
         if (i == root.page) {
             return;
         }
@@ -955,18 +1186,7 @@ export component MainWindow inherits Window {
     property <[color]> swatches: [#D9F75B, #FFE14D, #FFB020, #FF7A45, #FF4D4F, #FF4D94, #C77DFF, #9B8CFF, #6C7BFF, #3D9BFF, #22C1E6, #1ED6B4, #3DDC84, #FFFFFF, #B8B8C0, #6B6B75, #2B2B31, #8D5B3A];
 
     // ---- backdrop (header background setting)
-    Rectangle {
-        background: Theme.bg-kind == 1 ? @linear-gradient(160deg, #3A2FA8 0%, #0B0B0C 65%) : Theme.bg-kind == 2 ? @linear-gradient(160deg, #0E6B5C 0%, #0B0B0C 65%) : Theme.bg-kind == 3 ? @linear-gradient(160deg, #B5452E 0%, #0B0B0C 65%) : Theme.bg-kind == 4 ? @linear-gradient(160deg, #1D4ED8 0%, #7C3AED 45%, #0B0B0C 100%) : #0B0B0C;
-        if Theme.bg-kind == 99: Image {
-            source: Theme.bg-image;
-            width: parent.width;
-            height: parent.height;
-            image-fit: cover;
-        }
-        if Theme.bg-kind == 99: Rectangle {
-            background: #00000055;
-        }
-    }
+    Backdrop { }
 
     // ---- centred column (phone width, also used on PC)
     col := Rectangle {
@@ -978,25 +1198,38 @@ export component MainWindow inherits Window {
         SwipeGestureHandler {
             width: parent.width;
             height: parent.height;
-            enabled: !root.entry-open && !(root.page == 4 && root.settings-page == 2);
+            // off while the list is being scrolled, an overlay is open, a card is dragged or a slider is used
+            enabled: !root.entry-open && !root.edit-open && !root.savings-open && root.drag-idx < 0 && !root.vlock && !(root.page == 4 && root.settings-page == 2);
             handle-swipe-left: root.page < 4;
             handle-swipe-right: root.page > 0;
             moved => {
-                root.nav-mode = false;
-                root.view-ms = 0ms;
-                root.view = Math.max(0.0, Math.min(4.0, root.page - (self.current-position.x - self.pressed-position.x) / col.width));
+                // a page only follows the finger once the move is clearly sideways
+                if (!root.hlock) {
+                    if (Math.abs(self.current-position.x - self.pressed-position.x) > 14px && Math.abs(self.current-position.x - self.pressed-position.x) > 2.4 * Math.abs(self.current-position.y - self.pressed-position.y)) {
+                        root.hlock = true;
+                        root.nav-mode = false;
+                        root.view-ms = 0ms;
+                    }
+                }
+                if (root.hlock) {
+                    root.view = Math.max(0.0, Math.min(4.0, root.page - (self.current-position.x - self.pressed-position.x) / col.width));
+                }
             }
             swiped => {
-                if (self.current-position.x - self.pressed-position.x < -col.width * 0.22 && root.page < 4) {
+                if (root.hlock && Math.abs(self.current-position.x - self.pressed-position.x) > 2.4 * Math.abs(self.current-position.y - self.pressed-position.y) && self.current-position.x - self.pressed-position.x < -col.width * 0.22 && root.page < 4) {
+                    root.hlock = false;
                     root.slide-to(root.page + 1);
-                } else if (self.current-position.x - self.pressed-position.x > col.width * 0.22 && root.page > 0) {
+                } else if (root.hlock && Math.abs(self.current-position.x - self.pressed-position.x) > 2.4 * Math.abs(self.current-position.y - self.pressed-position.y) && self.current-position.x - self.pressed-position.x > col.width * 0.22 && root.page > 0) {
+                    root.hlock = false;
                     root.slide-to(root.page - 1);
                 } else {
+                    root.hlock = false;
                     root.view-ms = 260ms;
                     root.view = root.page;
                 }
             }
             cancelled => {
+                root.hlock = false;
                 root.view-ms = 260ms;
                 root.view = root.page;
             }
@@ -1157,6 +1390,9 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
+                    changed viewport-y => {
+                        root.vlock = true;
+                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1281,6 +1517,35 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // savings (hidden page): three stacked gold bars
+                Rectangle {
+                    x: parent.width - 64px - 52px;
+                    y: 6px;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: #FFFFFF22;
+                    for bar[k] in ["M8 13 L10 7 H20 L22 13 Z", "M1 20 L3 14 H13.5 L15.5 20 Z", "M16.5 20 L18.5 14 H29 L31 20 Z"]: Path {
+                        x: (parent.width - 28px) / 2;
+                        y: (parent.height - 20px) / 2;
+                        width: 28px;
+                        height: 20px;
+                        viewbox-width: 32;
+                        viewbox-height: 24;
+                        commands: bar;
+                        fill: k == 0 ? #FFD54A : #F5B301;
+                        stroke: #8A5A00;
+                        stroke-width: 1.2px;
+                        stroke-line-join: round;
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            root.savings-open = true;
+                        }
+                    }
+                }
+
                 Text {
                     x: 20px;
                     y: 66px;
@@ -1332,6 +1597,10 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
+                    interactive: root.drag-idx < 0;
+                    changed viewport-y => {
+                        root.vlock = true;
+                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1339,14 +1608,61 @@ export component MainWindow inherits Window {
                         padding-bottom: 120px;
                         spacing: 14px;
                         alignment: start;
-                        for acc in root.accounts: AccountCard {
-                            acc: acc;
-                            hidden: root.hidden;
-                            set-balance(text) => {
-                                root.set-balance(acc.id, text);
+                        Text {
+                            text: Tr.drag-hint;
+                            color: Theme.muted;
+                            font-size: 12px;
+                        }
+
+                        Rectangle {
+                            height: Math.max(0, root.accounts.length * 204px - 14px);
+                            for acc[i] in root.accounts: AccountCard {
+                                x: 0px;
+                                width: parent.width;
+                                y: root.drag-idx == i ? Math.max(0px, Math.min((root.accounts.length - 1) * 204px, i * 204px + root.drag-dy)) : (root.drag-idx < 0 ? i * 204px : ((root.drag-idx < i && i <= root.drag-tgt) ? (i - 1) * 204px : ((root.drag-tgt <= i && i < root.drag-idx) ? (i + 1) * 204px : i * 204px)));
+                                animate y {
+                                    duration: root.drag-idx == i ? 0ms : 170ms;
+                                    easing: ease-out;
+                                }
+                                opacity: root.drag-idx == i ? 0.0 : 1.0;
+                                acc: acc;
+                                hidden: root.hidden;
+                                set-balance(text) => {
+                                    root.set-balance(acc.id, text);
+                                }
+                                remove => {
+                                    root.remove-account(acc.id);
+                                }
+                                edit => {
+                                    root.edit-id = acc.id;
+                                    root.edit-name = acc.name;
+                                    root.edit-kind = acc.kind-id;
+                                    root.edit-open = true;
+                                }
+                                drag-start => {
+                                    root.drag-dy = 0px;
+                                    root.drag-idx = i;
+                                }
+                                drag-move(dy) => {
+                                    root.drag-dy = Math.max(-i * 204px, Math.min((root.accounts.length - 1 - i) * 204px, root.drag-dy + dy));
+                                }
+                                drag-end => {
+                                    if (root.drag-idx >= 0) {
+                                        root.move-account(root.drag-idx, root.drag-tgt);
+                                        root.drag-idx = -1;
+                                        root.drag-dy = 0px;
+                                    }
+                                }
                             }
-                            remove => {
-                                root.remove-account(acc.id);
+
+                            // the card being dragged is drawn again on top, so it never slides under its neighbours
+                            if root.drag-idx >= 0 && root.drag-idx < root.accounts.length: AccountCard {
+                                x: 0px;
+                                width: parent.width;
+                                y: Math.max(0px, Math.min((root.accounts.length - 1) * 204px, root.drag-idx * 204px + root.drag-dy));
+                                dragging: true;
+                                acc: root.accounts[root.drag-idx];
+                                hidden: root.hidden;
                             }
                         }
 
@@ -1451,6 +1767,9 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
+                    changed viewport-y => {
+                        root.vlock = true;
+                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1652,6 +1971,9 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
+                    changed viewport-y => {
+                        root.vlock = true;
+                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1796,7 +2118,7 @@ export component MainWindow inherits Window {
                     x: root.settings-page != 0 ? 72px : 20px;
                     y: 8px;
                     height: 40px;
-                    text: root.settings-page == 2 ? Tr.personalize : root.settings-page == 3 ? Tr.language : root.settings-page == 4 ? Tr.quick-amounts : root.settings-page == 5 ? Tr.backup : root.settings-page == 6 ? Tr.graph : Tr.settings;
+                    text: root.settings-page == 2 ? Tr.personalize : root.settings-page == 3 ? Tr.language : root.settings-page == 4 ? Tr.quick-amounts : root.settings-page == 5 ? Tr.backup : root.settings-page == 6 ? Tr.graph : root.settings-page == 7 ? Tr.default-account : Tr.settings;
                     color: Theme.on-header;
                     font-size: 24px;
                     font-weight: 800;
@@ -1807,6 +2129,9 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
+                    changed viewport-y => {
+                        root.vlock = true;
+                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1828,6 +2153,13 @@ export component MainWindow inherits Window {
                                 text: Tr.language;
                                 clicked => {
                                     root.settings-page = 3;
+                                }
+                            }
+
+                            MenuRow {
+                                text: Tr.default-account;
+                                clicked => {
+                                    root.settings-page = 7;
                                 }
                             }
 
@@ -2031,6 +2363,53 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        // ---- default accounts
+                        if root.settings-page == 7: VerticalLayout {
+                            spacing: 12px;
+                            Cap {
+                                text: Tr.default-income;
+                            }
+
+                            Flickable {
+                                height: 48px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    for acc in root.accounts: AccChip {
+                                        acc: acc;
+                                        on: root.default-income == acc.id;
+                                        clicked => {
+                                            root.set-default-account(true, acc.id);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Cap {
+                                text: Tr.default-expense;
+                            }
+
+                            Flickable {
+                                height: 48px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    for acc in root.accounts: AccChip {
+                                        acc: acc;
+                                        on: root.default-expense == acc.id;
+                                        clicked => {
+                                            root.set-default-account(false, acc.id);
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: Tr.default-hint;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+
                         // ---- graph
                         if root.settings-page == 6: VerticalLayout {
                             spacing: 12px;
@@ -2145,12 +2524,270 @@ export component MainWindow inherits Window {
 
         }
 
+        // ===================================================== SAVINGS (hidden page)
+        if root.savings-t > 0.003: Rectangle {
+            opacity: root.savings-t;
+            transform-scale: 0.94 + 0.06 * root.savings-t;
+            Backdrop { }
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding-top: root.top-pad;
+                Rectangle {
+                    height: 190px;
+                    Rectangle {
+                        x: 16px;
+                        y: 6px;
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: #FFFFFF22;
+                        Path {
+                            x: 15px;
+                            y: 13px;
+                            width: 14px;
+                            height: 18px;
+                            viewbox-width: 14;
+                            viewbox-height: 18;
+                            commands: "M11 1 L3 9 L11 17";
+                            stroke: #FFFFFF;
+                            stroke-width: 2.6px;
+                            stroke-line-join: round;
+                            stroke-line-cap: round;
+                            fill: transparent;
+                        }
+
+                        TouchArea {
+                            clicked => {
+                                root.savings-open = false;
+                            }
+                        }
+                    }
+
+                    Text {
+                        x: 72px;
+                        y: 8px;
+                        height: 40px;
+                        text: Tr.savings;
+                        color: Theme.on-header;
+                        font-size: 26px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+
+                    EyeButton {
+                        x: parent.width - 64px;
+                        y: 6px;
+                        open: !root.hidden;
+                        clicked => {
+                            root.hidden = !root.hidden;
+                        }
+                    }
+
+                    Text {
+                        x: 20px;
+                        y: 66px;
+                        text: Tr.savings-total;
+                        color: Theme.on-header-muted;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        x: 20px;
+                        y: 86px;
+                        width: parent.width - 40px;
+                        height: 50px;
+                        text: root.hidden ? "Rp ......" : root.savings-total-text;
+                        color: #FFD54A;
+                        font-size: 34px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        x: 20px;
+                        y: 144px;
+                        width: parent.width - 40px;
+                        text: Tr.savings-hint;
+                        color: Theme.on-header-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Sheet {
+                    vertical-stretch: 1;
+                    Flickable {
+                        VerticalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            padding-top: 22px;
+                            padding-bottom: 120px;
+                            spacing: 14px;
+                            alignment: start;
+                            for pot in root.pots: PotCard {
+                                pot: pot;
+                                hidden: root.hidden;
+                                change(text, add) => {
+                                    root.pot-change(pot.id, text, add);
+                                }
+                                remove => {
+                                    root.remove-pot(pot.id);
+                                }
+                            }
+
+                            Rectangle {
+                                height: potcol.preferred-height + 36px;
+                                border-radius: 24px;
+                                background: Theme.field;
+                                potcol := VerticalLayout {
+                                    padding: 18px;
+                                    spacing: 12px;
+                                    Text {
+                                        text: Tr.new-pot;
+                                        color: Theme.text;
+                                        font-size: 18px;
+                                        font-weight: 800;
+                                    }
+
+                                    Field {
+                                        text <=> root.pot-name;
+                                        fill: Theme.sheet;
+                                        placeholder: Tr.pot-name;
+                                    }
+
+                                    Field {
+                                        text <=> root.pot-amount;
+                                        fill: Theme.sheet;
+                                        placeholder: Tr.amount;
+                                        input-type: InputType.number;
+                                    }
+
+                                    PButton {
+                                        text: Tr.new-pot;
+                                        clicked => {
+                                            root.add-pot();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===================================================== EDIT ACCOUNT (name + type)
+        if root.edit-open: Rectangle {
+            background: #000000B0;
+            TouchArea {
+                clicked => {
+                    root.edit-open = false;
+                }
+            }
+
+            Rectangle {
+                y: 56px;
+                width: parent.width;
+                height: parent.height - 56px;
+                background: Theme.sheet;
+                border-top-left-radius: 30px;
+                border-top-right-radius: 30px;
+                clip: true;
+                TouchArea { }
+
+                Rectangle {
+                    y: 10px;
+                    x: (parent.width - 44px) / 2;
+                    width: 44px;
+                    height: 5px;
+                    border-radius: 3px;
+                    background: Theme.line;
+                }
+
+                Flickable {
+                    y: 24px;
+                    height: parent.height - 24px;
+                    VerticalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 10px;
+                        padding-bottom: 40px;
+                        spacing: 12px;
+                        alignment: start;
+                        Text {
+                            text: Tr.edit-account;
+                            color: Theme.text;
+                            font-size: 22px;
+                            font-weight: 800;
+                        }
+
+                        Cap {
+                            text: Tr.account-name;
+                        }
+
+                        Field {
+                            text <=> root.edit-name;
+                            placeholder: Tr.account-name;
+                        }
+
+                        Cap {
+                            text: Tr.account-type;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Chip {
+                                text: Tr.cash;
+                                on: root.edit-kind == 0;
+                                clicked => {
+                                    root.edit-kind = 0;
+                                }
+                            }
+
+                            Chip {
+                                text: Tr.ewallet;
+                                on: root.edit-kind == 1;
+                                clicked => {
+                                    root.edit-kind = 1;
+                                }
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.save;
+                            height: 58px;
+                            font: 17px;
+                            clicked => {
+                                root.save-account-edit();
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.cancel;
+                            height: 54px;
+                            font: 16px;
+                            fill: Theme.expense;
+                            txt: #FFFFFF;
+                            clicked => {
+                                root.edit-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ===================================================== NAV
         NavBar {
             x: 16px;
             y: parent.height - 82px;
             width: parent.width - 32px;
-            view: root.view;
+            amounts: [root.na(0), root.na(1), root.na(2), root.na(3), root.na(4)];
             go(i) => {
                 root.goto(i);
             }
@@ -2236,6 +2873,9 @@ export component MainWindow inherits Window {
                                 width: parent.width / 2;
                                 clicked => {
                                     root.entry-income = true;
+                                    if (root.default-income >= 0) {
+                                        root.entry-account = root.default-income;
+                                    }
                                 }
                             }
 
@@ -2244,6 +2884,9 @@ export component MainWindow inherits Window {
                                 width: parent.width / 2;
                                 clicked => {
                                     root.entry-income = false;
+                                    if (root.default-expense >= 0) {
+                                        root.entry-account = root.default-expense;
+                                    }
                                 }
                             }
                         }
@@ -2361,6 +3004,17 @@ export component MainWindow inherits Window {
                             font: 17px;
                             clicked => {
                                 root.save-entry();
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.cancel;
+                            height: 54px;
+                            font: 16px;
+                            fill: Theme.expense;
+                            txt: #FFFFFF;
+                            clicked => {
+                                root.entry-open = false;
                             }
                         }
                     }

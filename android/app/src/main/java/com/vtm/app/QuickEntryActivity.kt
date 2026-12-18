@@ -66,6 +66,9 @@ class QuickEntryActivity : Activity() {
         accent = 0xFF000000.toInt() or Store.accent(this)
         onAccent = VtmWidget.onColor(accent)
         accountId = accounts.getJSONObject(0).getInt("id")
+        // the account chosen in Settings > Default account (income / expense), if it still exists
+        val preferred = snap.optInt(if (income) "default_income" else "default_expense", 0)
+        for (i in 0 until accounts.length()) if (accounts.getJSONObject(i).getInt("id") == preferred) accountId = preferred
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)) }
         root.addView(TextView(this).apply {
@@ -117,9 +120,14 @@ class QuickEntryActivity : Activity() {
         root.addView(scroller(catRow).apply { setPadding(0, dp(6), 0, 0) })
 
         // actions
-        val actions = row().apply { setPadding(0, dp(16), 0, 0) }
-        actions.addView(chip(if (id) "BATAL" else "CANCEL") { finish() })
-        actions.addView(chip(if (id) "SIMPAN" else "SAVE", accent, onAccent) { save(snap, id) })
+        // Save on top, a red Cancel button below it
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(16), 0, 0) }
+        fun wide(c: TextView) = c.apply {
+            gravity = android.view.Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(8)) }
+        }
+        actions.addView(wide(chip(if (id) "SIMPAN" else "SAVE", accent, onAccent) { save(snap, id) }))
+        actions.addView(wide(chip(if (id) "BATALKAN" else "CANCEL", 0xFFE5322D.toInt(), Color.WHITE) { finish() }))
         root.addView(actions)
 
         setContentView(ScrollView(this).apply { addView(root) })

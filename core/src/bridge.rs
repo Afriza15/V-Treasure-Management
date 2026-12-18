@@ -33,6 +33,8 @@ pub fn snapshot_json(l: &Ledger) -> String {
         "presets": l.settings.presets,
         "lang": if l.settings.lang == crate::ledger::Lang::Id { "id" } else { "en" },
         "accent": l.settings.accent_rgb & 0xFF_FFFF,
+        "default_income": l.default_account(true).unwrap_or(0),
+        "default_expense": l.default_account(false).unwrap_or(0),
     })
     .to_string()
 }

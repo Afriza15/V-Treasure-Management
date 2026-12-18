@@ -85,6 +85,11 @@ pub struct Settings {
     /// Graph granularity: 0 daily, 1 monthly, 2 yearly.
     #[serde(default)]
     pub graph_mode: u8,
+    /// Account preselected in the income / expense form (None = first account).
+    #[serde(default)]
+    pub default_income: Option<u32>,
+    #[serde(default)]
+    pub default_expense: Option<u32>,
 }
 
 fn default_true() -> bool {
@@ -118,6 +123,8 @@ impl Default for Settings {
             presets: vec![5_000, 10_000, 20_000, 50_000, 100_000],
             graph_show: true,
             graph_mode: 0,
+            default_income: None,
+            default_expense: None,
         }
     }
 }
@@ -134,6 +141,7 @@ pub enum LedgerError {
     InvalidImage,
     TooManyPresets,
     NoSuchTx,
+    TooManyPots,
 }
 
 impl std::fmt::Display for LedgerError {
@@ -149,9 +157,24 @@ pub struct Ledger {
     pub accounts: Vec<Account>,
     pub txs: Vec<Tx>,
     pub settings: Settings,
+    /// Savings pots: kept apart from the accounts, never part of the home total or the widget.
+    #[serde(default)]
+    pub savings: Vec<Pot>,
     next_account: u32,
     next_tx: u64,
+    #[serde(default)]
+    next_pot: u32,
 }
+
+/// One savings pot (e.g. "Emergency fund").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pot {
+    pub id: u32,
+    pub name: String,
+    pub amount: i64,
+}
+
+pub const MAX_POTS: usize = 30;
 
 /// Accept only real PNG or JPEG data and enforce a size cap.
 pub fn validate_image(bytes: &[u8], max: usize) -> Result<(), LedgerError> {
@@ -239,6 +262,93 @@ impl Ledger {
         Ok(())
     }
 
+    pub fn set_account_kind(&mut self, id: u32, kind: AccountKind) -> Result<(), LedgerError> {
+        self.account_mut(id).ok_or(LedgerError::NoSuchAccount)?.kind = kind;
+        Ok(())
+    }
+
+    /// Drag and drop: move the account at index `from` so that it ends up at index `to`.
+    /// The order is what Home and the widget show.
+    pub fn move_account(&mut self, from: usize, to: usize) -> bool {
+        let n = self.accounts.len();
+        if from >= n || to >= n {
+            return false;
+        }
+        if from != to {
+            let a = self.accounts.remove(from);
+            self.accounts.insert(to, a);
+        }
+        true
+    }
+
+    /// Choose the account preselected when adding income (`income == true`) or expense.
+    pub fn set_default_account(&mut self, income: bool, id: Option<u32>) -> Result<(), LedgerError> {
+        if let Some(id) = id {
+            self.account(id).ok_or(LedgerError::NoSuchAccount)?;
+        }
+        if income {
+            self.settings.default_income = id;
+        } else {
+            self.settings.default_expense = id;
+        }
+        Ok(())
+    }
+
+    /// The account the entry form starts on: the chosen default, else the first account.
+    pub fn default_account(&self, income: bool) -> Option<u32> {
+        let pick = if income { self.settings.default_income } else { self.settings.default_expense };
+        pick.filter(|id| self.account(*id).is_some()).or_else(|| self.accounts.first().map(|a| a.id))
+    }
+
+    // ---------- savings pots ----------
+
+    pub fn add_pot(&mut self, name: &str, amount: i64) -> Result<u32, LedgerError> {
+        let name = clean_text(name, MAX_NAME_LEN);
+        if name.is_empty() {
+            return Err(LedgerError::InvalidName);
+        }
+        if !(0..=MAX_AMOUNT).contains(&amount) {
+            return Err(LedgerError::InvalidAmount);
+        }
+        if self.savings.len() >= MAX_POTS {
+            return Err(LedgerError::TooManyPots);
+        }
+        if self.next_pot == 0 {
+            self.next_pot = 1;
+        }
+        let id = self.next_pot;
+        self.next_pot += 1;
+        self.savings.push(Pot { id, name, amount });
+        Ok(id)
+    }
+
+    /// Add (`delta > 0`) or take out (`delta < 0`) money; a pot never goes below zero.
+    pub fn pot_change(&mut self, id: u32, delta: i64) -> Result<(), LedgerError> {
+        if delta == 0 || delta.abs() > MAX_AMOUNT {
+            return Err(LedgerError::InvalidAmount);
+        }
+        let p = self.savings.iter_mut().find(|p| p.id == id).ok_or(LedgerError::NoSuchAccount)?;
+        let next = p.amount.checked_add(delta).ok_or(LedgerError::InvalidAmount)?;
+        if next < 0 {
+            return Err(LedgerError::InsufficientFunds);
+        }
+        if next > MAX_AMOUNT {
+            return Err(LedgerError::InvalidAmount);
+        }
+        p.amount = next;
+        Ok(())
+    }
+
+    pub fn remove_pot(&mut self, id: u32) -> bool {
+        let before = self.savings.len();
+        self.savings.retain(|p| p.id != id);
+        self.savings.len() != before
+    }
+
+    pub fn savings_total(&self) -> i64 {
+        self.savings.iter().map(|p| p.amount).sum()
+    }
+
     pub fn set_logo(&mut self, id: u32, logo: Option<Vec<u8>>) -> Result<(), LedgerError> {
         if let Some(l) = &logo {
             validate_image(l, MAX_LOGO_BYTES)?;
@@ -255,6 +365,12 @@ impl Ledger {
         }
         let before = self.accounts.len();
         self.accounts.retain(|a| a.id != id);
+        if self.settings.default_income == Some(id) {
+            self.settings.default_income = None;
+        }
+        if self.settings.default_expense == Some(id) {
+            self.settings.default_expense = None;
+        }
         self.accounts.len() != before
     }
 
@@ -554,6 +670,61 @@ mod tests {
         assert_eq!(mon[1].income, 150);
         let yr = l.chart(2, 0, None);
         assert_eq!(yr.iter().map(|p| p.y).collect::<Vec<_>>(), vec![2025, 2026]);
+    }
+
+    #[test]
+    fn edit_kind_and_reorder_accounts() {
+        let (mut l, cash, gopay) = setup();
+        let ovo = l.add_account("OVO", AccountKind::Ewallet, 0, None).unwrap();
+        l.set_account_kind(cash, AccountKind::Ewallet).unwrap();
+        assert_eq!(l.account(cash).unwrap().kind, AccountKind::Ewallet);
+        assert!(l.set_account_kind(999, AccountKind::Cash).is_err());
+        assert!(l.move_account(2, 0)); // OVO to the top
+        assert_eq!(l.accounts.iter().map(|a| a.id).collect::<Vec<_>>(), vec![ovo, cash, gopay]);
+        assert!(l.move_account(0, 2));
+        assert_eq!(l.accounts.iter().map(|a| a.id).collect::<Vec<_>>(), vec![cash, gopay, ovo]);
+        assert!(!l.move_account(0, 3));
+        assert!(l.is_consistent() && l.total() == 150_000);
+    }
+
+    #[test]
+    fn default_accounts_for_income_and_expense() {
+        let (mut l, cash, gopay) = setup();
+        assert_eq!(l.default_account(true), Some(cash)); // nothing chosen: first account
+        l.set_default_account(true, Some(gopay)).unwrap();
+        l.set_default_account(false, Some(cash)).unwrap();
+        assert_eq!(l.default_account(true), Some(gopay));
+        assert_eq!(l.default_account(false), Some(cash));
+        assert!(l.set_default_account(true, Some(42)).is_err());
+        l.remove_account(gopay);
+        assert_eq!(l.settings.default_income, None);
+        assert_eq!(l.default_account(true), Some(cash));
+    }
+
+    #[test]
+    fn savings_are_separate_from_the_total() {
+        let (mut l, _, _) = setup();
+        let before = l.total();
+        let p = l.add_pot("Emergency", 500_000).unwrap();
+        l.pot_change(p, 250_000).unwrap();
+        assert_eq!(l.savings_total(), 750_000);
+        assert_eq!(l.total(), before);
+        assert_eq!(l.pot_change(p, -800_000), Err(LedgerError::InsufficientFunds));
+        l.pot_change(p, -750_000).unwrap();
+        assert_eq!(l.savings_total(), 0);
+        assert!(l.add_pot("  ", 1).is_err());
+        assert!(l.remove_pot(p) && !l.remove_pot(p));
+    }
+
+    #[test]
+    fn old_data_without_savings_still_loads() {
+        let l = Ledger::new();
+        let mut v = serde_json::to_value(&l).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("savings");
+        o.remove("next_pot");
+        let l2: Ledger = serde_json::from_value(v).unwrap();
+        assert!(l2.savings.is_empty());
     }
 
     #[test]

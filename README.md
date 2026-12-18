@@ -43,3 +43,13 @@ Buka **Settings > Backup & transfer**. Isi kata sandi (minimal 6 karakter), teka
 - **Grafik Riwayat:** garis hijau = pemasukan, merah = pengeluaran. Hanya hari/bulan/tahun yang punya data yang muncul, jadi sumbu horizontal bertambah sendiri. Atur di Settings > Graph (tampil/sembunyi dan harian/bulanan/tahunan). Harian dan bulanan mengikuti tahun (dan bulan) yang dipilih di filter Riwayat; tahunan memakai semua data.
 - **Keterangan:** chip "Other/Lainnya" ada di input pemasukan dan pengeluaran, juga di dialog widget.
 - **Widget:** warnanya mengikuti warna aksen di Personalize (berubah saat aplikasi dibuka dan warna dipilih). Tombol mata sekarang membuka activity tak terlihat, bukan broadcast, karena HyperOS/MIUI membuang broadcast ke aplikasi yang tidak sedang berjalan.
+
+
+## Update: akun, tabungan, default
+- **Swipe** hanya berpindah halaman bila gerakannya jelas ke samping; menggulir ke atas/bawah tidak lagi memicu swipe.
+- **Tombol bawah** memudar dari halaman asal ke halaman tujuan secara langsung (halaman di antaranya dilewati).
+- **Accounts:** ikon pensil mengubah nama dan jenis (Cash/E-Wallet); tahan pegangan tiga garis lalu geser untuk mengurutkan. Urutan itu dipakai di Home dan widget.
+- **Logo** dipotong menjadi lingkaran saat dipilih (logo lama ikut dibulatkan saat ditampilkan).
+- **Settings > Default account:** akun awal untuk form pemasukan dan pengeluaran (juga di dialog widget).
+- **Batalkan** (merah) di bawah Simpan pada form pemasukan/pengeluaran.
+- **Tabungan:** ikon tiga emas batangan di sebelah ikon mata (halaman Accounts). Nominalnya terpisah: tidak masuk total di Home maupun widget.
