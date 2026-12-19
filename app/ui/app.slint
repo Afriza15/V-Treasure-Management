@@ -133,8 +133,15 @@ component PButton inherits Rectangle {
         width: parent.width - 16px;
     }
 
+    // moving focus first makes the keyboard commit any text still being composed
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+    }
+
     ta := TouchArea {
         clicked => {
+            fs.focus();
             root.clicked();
         }
     }
@@ -150,6 +157,8 @@ component Field inherits Rectangle {
     height: 52px;
     border-radius: 16px;
     background: root.fill;
+    border-width: ti.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
     if root.text == "": Text {
         x: 16px;
         width: parent.width - 32px;
@@ -160,7 +169,7 @@ component Field inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    TextInput {
+    ti := TextInput {
         x: 16px;
         width: parent.width - 32px;
         height: parent.height;
@@ -173,6 +182,14 @@ component Field inherits Rectangle {
         input-type: root.input-type;
         edited => {
             root.edited();
+        }
+    }
+
+    // focus (and the keyboard) only on a real tap, never while a finger just scrolls past
+    TouchArea {
+        enabled: !ti.has-focus;
+        clicked => {
+            ti.focus();
         }
     }
 }
@@ -195,9 +212,68 @@ component Chip inherits Rectangle {
         vertical-alignment: center;
     }
 
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+    }
+
     TouchArea {
         clicked => {
+            fs.focus();
             root.clicked();
+        }
+    }
+}
+
+component SheetGrip inherits Rectangle {
+    in-out property <length> drag;
+    in-out property <bool> dragging;
+    callback close();
+    height: 34px;
+    Rectangle {
+        y: 10px;
+        x: (parent.width - 44px) / 2;
+        width: 44px;
+        height: 5px;
+        border-radius: 3px;
+        background: Theme.line;
+    }
+
+    TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.dragging = true;
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                if (root.drag > 110px) {
+                    root.close();
+                    root.drag = 0px;
+                    root.dragging = false;
+                } else {
+                    root.dragging = false;
+                    root.drag = 0px;
+                }
+            }
+        }
+        moved => {
+            // the sheet follows the finger, so each step adds the remaining offset
+            root.drag = Math.max(0px, root.drag + (self.mouse-y - self.pressed-y));
+        }
+    }
+}
+
+component PresetGrid inherits Rectangle {
+    in property <[PresetVM]> items;
+    callback picked(string);
+    property <length> gap: 8px;
+    property <length> cw: (self.width - 2 * root.gap) / 3;
+    height: Math.ceil(root.items.length / 3) * 48px;
+    for p[i] in root.items: Chip {
+        x: Math.mod(i, 3) * (root.cw + root.gap);
+        y: Math.floor(i / 3) * 48px;
+        width: root.cw;
+        text: p.label;
+        clicked => {
+            root.picked(p.value);
         }
     }
 }
@@ -234,8 +310,14 @@ component AccChip inherits Rectangle {
         }
     }
 
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+    }
+
     TouchArea {
         clicked => {
+            fs.focus();
             root.clicked();
         }
     }
@@ -1019,17 +1101,6 @@ export component MainWindow inherits Window {
         easing: ease-in-out;
     }
 
-    // swipe direction lock + vertical-scroll guard
-    in-out property <bool> hlock: false;
-    in-out property <bool> vlock: false;
-    Timer {
-        interval: 350ms;
-        running: root.vlock;
-        triggered => {
-            root.vlock = false;
-        }
-    }
-
     // nav bar: while the bottom bar morphs, the old item shrinks and the new one grows (no sweep through
     // the pages in between)
     property <float> nav-p: root.prev-page == root.page ? 1.0 : Math.min(1.0, Math.max(0.0, (root.view - root.prev-page) / (root.page - root.prev-page)));
@@ -1085,6 +1156,18 @@ export component MainWindow inherits Window {
 
     // entry sheet (income / expense) on the home page
     in-out property <bool> entry-open: false;
+    in-out property <length> entry-drag: 0px;
+    in-out property <bool> entry-dragging: false;
+    in-out property <length> edit-drag: 0px;
+    in-out property <bool> edit-dragging: false;
+    animate entry-drag {
+        duration: root.entry-dragging ? 0ms : 200ms;
+        easing: ease-out;
+    }
+    animate edit-drag {
+        duration: root.edit-dragging ? 0ms : 200ms;
+        easing: ease-out;
+    }
     in-out property <bool> entry-income: true;
     in-out property <int> entry-account: -1;
     in-out property <string> entry-amount;
@@ -1168,20 +1251,6 @@ export component MainWindow inherits Window {
         }
     }
 
-    // swipe: slide to page `i`
-    public function slide-to(i: int) {
-        root.armed-id = -1;
-        root.import-armed = false;
-        root.nav-mode = false;
-        root.page = i;
-        root.view-ms = 280ms;
-        root.view = i;
-        root.page-opened(i);
-        if (i == 3) {
-            root.refresh-history();
-        }
-    }
-
     property <length> top-pad: Math.max(root.safe-area-insets.top, 14px);
     property <[color]> swatches: [#D9F75B, #FFE14D, #FFB020, #FF7A45, #FF4D4F, #FF4D94, #C77DFF, #9B8CFF, #6C7BFF, #3D9BFF, #22C1E6, #1ED6B4, #3DDC84, #FFFFFF, #B8B8C0, #6B6B75, #2B2B31, #8D5B3A];
 
@@ -1194,45 +1263,6 @@ export component MainWindow inherits Window {
         width: Math.min(parent.width, 520px);
         height: parent.height;
         clip: true;
-
-        SwipeGestureHandler {
-            width: parent.width;
-            height: parent.height;
-            // off while the list is being scrolled, an overlay is open, a card is dragged or a slider is used
-            enabled: !root.entry-open && !root.edit-open && !root.savings-open && root.drag-idx < 0 && !root.vlock && !(root.page == 4 && root.settings-page == 2);
-            handle-swipe-left: root.page < 4;
-            handle-swipe-right: root.page > 0;
-            moved => {
-                // a page only follows the finger once the move is clearly sideways
-                if (!root.hlock) {
-                    if (Math.abs(self.current-position.x - self.pressed-position.x) > 14px && Math.abs(self.current-position.x - self.pressed-position.x) > 2.4 * Math.abs(self.current-position.y - self.pressed-position.y)) {
-                        root.hlock = true;
-                        root.nav-mode = false;
-                        root.view-ms = 0ms;
-                    }
-                }
-                if (root.hlock) {
-                    root.view = Math.max(0.0, Math.min(4.0, root.page - (self.current-position.x - self.pressed-position.x) / col.width));
-                }
-            }
-            swiped => {
-                if (root.hlock && Math.abs(self.current-position.x - self.pressed-position.x) > 2.4 * Math.abs(self.current-position.y - self.pressed-position.y) && self.current-position.x - self.pressed-position.x < -col.width * 0.22 && root.page < 4) {
-                    root.hlock = false;
-                    root.slide-to(root.page + 1);
-                } else if (root.hlock && Math.abs(self.current-position.x - self.pressed-position.x) > 2.4 * Math.abs(self.current-position.y - self.pressed-position.y) && self.current-position.x - self.pressed-position.x > col.width * 0.22 && root.page > 0) {
-                    root.hlock = false;
-                    root.slide-to(root.page - 1);
-                } else {
-                    root.hlock = false;
-                    root.view-ms = 260ms;
-                    root.view = root.page;
-                }
-            }
-            cancelled => {
-                root.hlock = false;
-                root.view-ms = 260ms;
-                root.view = root.page;
-            }
 
         // ===================================================== HOME
         if root.shown(0): PageHost {
@@ -1390,9 +1420,6 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
-                    changed viewport-y => {
-                        root.vlock = true;
-                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1598,9 +1625,6 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 Flickable {
                     interactive: root.drag-idx < 0;
-                    changed viewport-y => {
-                        root.vlock = true;
-                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1767,9 +1791,6 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
-                    changed viewport-y => {
-                        root.vlock = true;
-                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -1838,16 +1859,10 @@ export component MainWindow inherits Window {
                             height: 60px;
                         }
 
-                        Flickable {
-                            height: 44px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                for p in root.presets: Chip {
-                                    text: p.label;
-                                    clicked => {
-                                        root.tr-amount = p.value;
-                                    }
-                                }
+                        PresetGrid {
+                            items: root.presets;
+                            picked(v) => {
+                                root.tr-amount = v;
                             }
                         }
 
@@ -1971,9 +1986,6 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
-                    changed viewport-y => {
-                        root.vlock = true;
-                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -2129,9 +2141,6 @@ export component MainWindow inherits Window {
             Sheet {
                 vertical-stretch: 1;
                 Flickable {
-                    changed viewport-y => {
-                        root.vlock = true;
-                    }
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
@@ -2522,7 +2531,6 @@ export component MainWindow inherits Window {
         }
         }
 
-        }
 
         // ===================================================== SAVINGS (hidden page)
         if root.savings-t > 0.003: Rectangle {
@@ -2690,7 +2698,7 @@ export component MainWindow inherits Window {
             }
 
             Rectangle {
-                y: 56px;
+                y: 56px + root.edit-drag;
                 width: parent.width;
                 height: parent.height - 56px;
                 background: Theme.sheet;
@@ -2699,22 +2707,24 @@ export component MainWindow inherits Window {
                 clip: true;
                 TouchArea { }
 
-                Rectangle {
-                    y: 10px;
-                    x: (parent.width - 44px) / 2;
-                    width: 44px;
-                    height: 5px;
-                    border-radius: 3px;
-                    background: Theme.line;
+                SheetGrip {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    drag <=> root.edit-drag;
+                    dragging <=> root.edit-dragging;
+                    close => {
+                        root.edit-open = false;
+                    }
                 }
 
                 Flickable {
-                    y: 24px;
-                    height: parent.height - 24px;
+                    y: 34px;
+                    height: parent.height - 34px;
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
-                        padding-top: 10px;
+                        padding-top: 0px;
                         padding-bottom: 40px;
                         spacing: 12px;
                         alignment: start;
@@ -2803,7 +2813,7 @@ export component MainWindow inherits Window {
             }
 
             Rectangle {
-                y: 56px;
+                y: 56px + root.entry-drag;
                 width: parent.width;
                 height: parent.height - 56px;
                 background: Theme.sheet;
@@ -2812,22 +2822,24 @@ export component MainWindow inherits Window {
                 clip: true;
                 TouchArea { }
 
-                Rectangle {
-                    y: 10px;
-                    x: (parent.width - 44px) / 2;
-                    width: 44px;
-                    height: 5px;
-                    border-radius: 3px;
-                    background: Theme.line;
+                SheetGrip {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    drag <=> root.entry-drag;
+                    dragging <=> root.entry-dragging;
+                    close => {
+                        root.entry-open = false;
+                    }
                 }
 
                 Flickable {
-                    y: 24px;
-                    height: parent.height - 24px;
+                    y: 34px;
+                    height: parent.height - 34px;
                     VerticalLayout {
                         padding-left: 20px;
                         padding-right: 20px;
-                        padding-top: 10px;
+                        padding-top: 0px;
                         padding-bottom: 40px;
                         spacing: 12px;
                         alignment: start;
@@ -2921,16 +2933,10 @@ export component MainWindow inherits Window {
                             height: 64px;
                         }
 
-                        Flickable {
-                            height: 44px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                for p in root.presets: Chip {
-                                    text: p.label;
-                                    clicked => {
-                                        root.entry-amount = p.value;
-                                    }
-                                }
+                        PresetGrid {
+                            items: root.presets;
+                            picked(v) => {
+                                root.entry-amount = v;
                             }
                         }
 

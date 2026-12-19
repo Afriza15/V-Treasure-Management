@@ -2,7 +2,7 @@
 //! There is no passcode: the database is sealed with a key the platform keeps for the app.
 
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,6 +35,8 @@ type FileHandler = Box<dyn Fn(i32, Vec<u8>)>;
 thread_local! {
     static FILE_HANDLER: RefCell<Option<FileHandler>> = const { RefCell::new(None) };
     static RESUME_HANDLER: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    /// Returns true when Back was consumed by the app's own navigation.
+    static BACK_HANDLER: RefCell<Option<Box<dyn Fn() -> bool>>> = const { RefCell::new(None) };
 }
 
 /// Called (possibly from a Java thread) when the user picked a file (0 logo, 1 background, 2 backup).
@@ -57,6 +59,17 @@ pub(crate) fn deliver_resume() {
                 f();
             }
         });
+    });
+}
+
+/// Back pressed on the phone: step back inside the app; only when already on Home, close it.
+#[allow(dead_code)]
+pub(crate) fn deliver_back() {
+    let _ = slint::invoke_from_event_loop(|| {
+        let handled = BACK_HANDLER.with(|h| h.borrow().as_ref().map(|f| f()).unwrap_or(false));
+        if !handled {
+            platform::exit_app();
+        }
     });
 }
 
@@ -600,12 +613,49 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
                 ui.set_entry_account(d);
             }
         });
-        let weak = ui.as_weak();
+        // pages visited so far, so Back returns to the previous one
+        let history: Rc<RefCell<Vec<i32>>> = Rc::new(RefCell::new(Vec::new()));
+        let going_back = Rc::new(Cell::new(false));
+        let (weak, hist, gb) = (ui.as_weak(), history.clone(), going_back.clone());
         ui.on_page_opened(move |page| {
             let ui = weak.upgrade().unwrap();
             if page == 2 {
                 ui.set_tr_date(today().to_string().into());
             }
+            if !gb.get() {
+                let prev = ui.get_prev_page();
+                if prev != page {
+                    let mut h = hist.borrow_mut();
+                    h.retain(|p| *p != page);
+                    h.push(prev);
+                    if h.len() > 12 {
+                        h.remove(0);
+                    }
+                }
+            }
+        });
+        let weak = ui.as_weak();
+        BACK_HANDLER.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                let Some(ui) = weak.upgrade() else { return false };
+                if ui.get_entry_open() {
+                    ui.set_entry_open(false);
+                } else if ui.get_edit_open() {
+                    ui.set_edit_open(false);
+                } else if ui.get_savings_open() {
+                    ui.set_savings_open(false);
+                } else if ui.get_page() == 4 && ui.get_settings_page() != 0 {
+                    ui.set_settings_page(0);
+                } else if ui.get_page() != 0 {
+                    let target = history.borrow_mut().pop().unwrap_or(0);
+                    going_back.set(true);
+                    ui.invoke_goto(if target == ui.get_page() { 0 } else { target });
+                    going_back.set(false);
+                } else {
+                    return false;
+                }
+                true
+            }));
         });
         let (weak, st) = (ui.as_weak(), state.clone());
         ui.on_refresh_history(move || {
@@ -986,19 +1036,27 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
             }
             commit(&ui, &mut s);
         }
+        if let Ok(v) = std::env::var("VTM_DEV_SIZE") {
+            // "WxH" - emulate a shorter phone screen
+            if let Some((w, h)) = v.split_once('x') {
+                use slint::ComponentHandle;
+                ui.window().set_size(slint::LogicalSize::new(w.parse().unwrap_or(420.0), h.parse().unwrap_or(860.0)));
+            }
+        }
         if let Ok(p) = std::env::var("VTM_DEV_PAGE") {
             ui.set_page(p.parse().unwrap_or(0));
             ui.set_view(p.parse::<f32>().unwrap_or(0.0));
             ui.set_settings_page(std::env::var("VTM_DEV_SPAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
         }
         if let Ok(v) = std::env::var("VTM_DEV_GOTO") {
-            // "page:delay_ms:mode" - mode g = bottom bar morph, s = swipe slide
+            // "page:delay_ms" - jump with the bottom bar morph
             let p: Vec<&str> = v.split(':').collect();
             let (page, ms, mode) = (p[0].parse::<i32>().unwrap_or(0), p[1].parse::<u64>().unwrap_or(1000), p.get(2).copied().unwrap_or("g").to_string());
             let weak = ui.as_weak();
             slint::Timer::single_shot(Duration::from_millis(ms), move || {
                 let ui = weak.upgrade().unwrap();
-                if mode == "s" { ui.invoke_slide_to(page) } else { ui.invoke_goto(page) }
+                let _ = &mode;
+                ui.invoke_goto(page)
             });
         }
         if std::env::var("VTM_DEV_DARK").is_ok() {

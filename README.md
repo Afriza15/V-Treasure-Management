@@ -39,14 +39,16 @@ Buka **Settings > Backup & transfer**. Isi kata sandi (minimal 6 karakter), teka
 
 
 ## Update: transisi, grafik, widget
-- **Navigasi:** tombol bawah memakai transisi morph (pil bergeser dan halaman memudar/membesar); geser layar kiri/kanan untuk pindah halaman dengan animasi slide. Swipe dimatikan di halaman Personalize supaya penggeser warna tetap nyaman dipakai.
+- **Navigasi:** tombol bawah memakai transisi morph (pil bergeser dan halaman memudar/membesar). Pindah halaman lewat swipe sudah dihapus supaya scroll tidak terganggu.
 - **Grafik Riwayat:** garis hijau = pemasukan, merah = pengeluaran. Hanya hari/bulan/tahun yang punya data yang muncul, jadi sumbu horizontal bertambah sendiri. Atur di Settings > Graph (tampil/sembunyi dan harian/bulanan/tahunan). Harian dan bulanan mengikuti tahun (dan bulan) yang dipilih di filter Riwayat; tahunan memakai semua data.
 - **Keterangan:** chip "Other/Lainnya" ada di input pemasukan dan pengeluaran, juga di dialog widget.
 - **Widget:** warnanya mengikuti warna aksen di Personalize (berubah saat aplikasi dibuka dan warna dipilih). Tombol mata sekarang membuka activity tak terlihat, bukan broadcast, karena HyperOS/MIUI membuang broadcast ke aplikasi yang tidak sedang berjalan.
 
 
 ## Update: akun, tabungan, default
-- **Swipe** hanya berpindah halaman bila gerakannya jelas ke samping; menggulir ke atas/bawah tidak lagi memicu swipe.
+- **Tombol Back HP:** menutup form/lembar yang terbuka, keluar dari submenu Settings, lalu kembali ke halaman sebelumnya. Aplikasi baru tertutup bila Back ditekan di Home.
+- **Form:** kolom input hanya aktif (keyboard muncul) saat diketuk, bukan saat jari lewat sambil scroll. Tombol/chip memindahkan fokus dulu supaya teks yang sedang diketik (termasuk saran keyboard) ikut tersimpan sebelum dibaca.
+- **Nominal cepat** ditampilkan 3 kolom ke bawah (tanpa geser). Lembar Income/Expense dan Edit account bisa ditarik ke bawah dari garis di atasnya untuk menutup.
 - **Tombol bawah** memudar dari halaman asal ke halaman tujuan secara langsung (halaman di antaranya dilewati).
 - **Accounts:** ikon pensil mengubah nama dan jenis (Cash/E-Wallet); tahan pegangan tiga garis lalu geser untuk mengurutkan. Urutan itu dipakai di Home dan widget.
 - **Logo** dipotong menjadi lingkaran saat dipilih (logo lama ikut dibulatkan saat ditampilkan).

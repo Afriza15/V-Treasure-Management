@@ -68,6 +68,15 @@ mod imp {
         crate::deliver_resume();
     }
 
+    extern "system" fn native_back<'l>(_env: JNIEnv<'l>, _cls: JClass<'l>) {
+        crate::deliver_back();
+    }
+
+    /// Close the app (Back pressed on the home page).
+    pub fn exit_app() {
+        let _ = with_bridge(|env, _a, cls| env.call_static_method(cls, "exitApp", "()V", &[]).map(|_| ()).map_err(|e| describe(env, e)));
+    }
+
     /// Register the Rust callbacks on `Bridge` (no symbol-name lookup needed).
     pub fn init() {
         let _ = with_bridge(|env, _app, cls| {
@@ -76,6 +85,7 @@ mod imp {
                 &[
                     NativeMethod { name: "nativeOnFile".into(), sig: "(I[B)V".into(), fn_ptr: native_on_file as *mut c_void },
                     NativeMethod { name: "nativeResume".into(), sig: "()V".into(), fn_ptr: native_resume as *mut c_void },
+                    NativeMethod { name: "nativeBack".into(), sig: "()V".into(), fn_ptr: native_back as *mut c_void },
                 ],
             )
             .map_err(|e| describe(env, e))
@@ -179,6 +189,8 @@ mod imp {
     }
 
     pub fn init() {}
+
+    pub fn exit_app() {}
 
     /// Desktop dev stand-in: set VTM_UTC_OFFSET (seconds) to test; defaults to UTC.
     pub fn utc_offset_secs() -> i32 {

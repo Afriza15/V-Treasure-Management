@@ -13,8 +13,19 @@ object Bridge {
     // Registered from Rust at start-up (RegisterNatives), so no symbol lookup is involved.
     @JvmStatic external fun nativeOnFile(kind: Int, bytes: ByteArray)
     @JvmStatic external fun nativeResume()
+    @JvmStatic external fun nativeBack()
 
     @JvmStatic fun resume() { try { nativeResume() } catch (e: UnsatisfiedLinkError) { } }
+    /** Hardware/gesture Back: Rust decides (close sheet, previous page...). If it can't, leave the app. */
+    @JvmStatic fun back() {
+        try { nativeBack() } catch (e: UnsatisfiedLinkError) { exitApp() }
+    }
+
+    @JvmStatic fun exitApp() {
+        val a = activity ?: return
+        a.runOnUiThread { a.finish() }
+    }
+
     @JvmStatic fun deliver(kind: Int, bytes: ByteArray) { try { nativeOnFile(kind, bytes) } catch (e: UnsatisfiedLinkError) { } }
 
     @JvmStatic fun utcOffsetSeconds(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000

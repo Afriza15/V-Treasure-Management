@@ -3,6 +3,7 @@ package com.vtm.app
 import android.app.NativeActivity
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
 
@@ -19,6 +20,20 @@ class MainActivity : NativeActivity() {
     override fun onDestroy() {
         if (Bridge.activity === this) Bridge.activity = null
         super.onDestroy()
+    }
+
+    // Back goes to the app's own navigation first; only the home page lets the app close.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) Bridge.back()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        Bridge.back()
     }
 
     override fun onResume() {
