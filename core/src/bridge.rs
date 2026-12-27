@@ -14,6 +14,10 @@ use serde_json::json;
 const MAX_PENDING_BYTES: usize = 64 * 1024;
 const MAX_PENDING_ITEMS: usize = 200;
 
+fn notes_labels(l: &Ledger, income: bool) -> Vec<String> {
+    l.notes(income).iter().map(|n| crate::ledger::note_label(l.settings.lang, n)).collect()
+}
+
 pub fn snapshot_json(l: &Ledger) -> String {
     let accounts: Vec<_> = l
         .accounts
@@ -35,6 +39,9 @@ pub fn snapshot_json(l: &Ledger) -> String {
         "accent": l.settings.accent_rgb & 0xFF_FFFF,
         "default_income": l.default_account(true).unwrap_or(0),
         "default_expense": l.default_account(false).unwrap_or(0),
+        // the user's own note choices, already in the app language
+        "notes_income": notes_labels(l, true),
+        "notes_expense": notes_labels(l, false),
     })
     .to_string()
 }
