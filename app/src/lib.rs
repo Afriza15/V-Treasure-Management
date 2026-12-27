@@ -3,12 +3,15 @@
 
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use vtm_core::i18n::t;
-use vtm_core::ledger::{Background, Lang, Theme as ThemeSetting};
+use vtm_core::ledger::{note_label, Background, ImageEdit, Lang, Theme as ThemeSetting};
+use vtm_core::export;
+use vtm_core::recap::Scope;
 use vtm_core::vault::{self, VaultError};
 use vtm_core::{bridge, money, AccountKind, Date, Ledger, LedgerError, TxKind, Vault};
 
@@ -73,6 +76,23 @@ pub(crate) fn deliver_back() {
     });
 }
 
+/// Savings pots appear next to the accounts in the transfer form; their ids start here.
+const POT_BASE: i32 = 1_000_000;
+
+thread_local! {
+    /// Decoded milestone pictures, so a refresh does not decode every JPEG again.
+    static MS_CACHE: RefCell<HashMap<u32, (u64, Image)>> = RefCell::new(HashMap::new());
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for b in bytes {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h ^ bytes.len() as u64
+}
+
 // ------------------------------------------------------------------ helpers
 
 struct State {
@@ -80,6 +100,11 @@ struct State {
     ledger: Option<Ledger>,
     vault: Option<Vault>,
     pending_logo: Option<Vec<u8>>,
+    /// Milestone being edited: a newly picked picture, or the wish to drop the current one.
+    ms_image: Option<Vec<u8>>,
+    ms_remove_image: bool,
+    /// Months ticked in the recap sheet (can span several years).
+    recap_sel: BTreeSet<(i32, u8)>,
 }
 
 impl State {
@@ -118,6 +143,10 @@ fn err_key(e: &LedgerError) -> &'static str {
         LedgerError::SameAccount => "err_same",
         LedgerError::InsufficientFunds => "err_funds",
         LedgerError::InvalidImage => "err_image",
+        LedgerError::DuplicateNote => "err_dup",
+        LedgerError::TooManyNotes | LedgerError::TooManyMilestones | LedgerError::TooManyPots => "err_limit",
+        LedgerError::InvalidLink => "err_link",
+        LedgerError::NoSuchPot => "err_account",
         _ => "err_generic",
     }
 }
@@ -261,6 +290,9 @@ fn apply_settings(ui: &MainWindow, l: &Ledger, sync_picker: bool) {
     apply_lang(ui, s.lang);
     ui.set_graph_show(s.graph_show);
     ui.set_graph_mode(s.graph_mode.min(2) as i32);
+    ui.set_wrap_accounts(s.wrap_accounts);
+    ui.set_wrap_notes(s.wrap_notes);
+    ui.set_wrap_amounts(s.wrap_amounts);
     ui.set_presets_text(s.presets.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ").into());
 }
 
@@ -336,6 +368,8 @@ fn tx_vms(ui: &MainWindow, l: &Ledger, txs: &[&vtm_core::Tx]) -> Vec<TxVM> {
                     format!("+{}", money::format_rp(tx.amount)),
                     2,
                 ),
+                TxKind::ToSavings => (format!("{}: {}", t(lang, "to_savings"), tx.note), format!("-{}", money::format_rp(tx.amount)), 2),
+                TxKind::FromSavings => (format!("{}: {}", t(lang, "from_savings"), tx.note), format!("+{}", money::format_rp(tx.amount)), 2),
             };
             TxVM {
                 id: tx.id as i32,
@@ -445,20 +479,95 @@ fn refresh(ui: &MainWindow, l: &Ledger) {
             .collect(),
     ));
     ui.set_savings_total_text(money::format_rp(l.savings_total()).into());
+    let lang = l.settings.lang;
+    let labels = |income: bool| -> Vec<SharedString> { l.notes(income).iter().map(|n| SharedString::from(note_label(lang, n))).collect() };
+    ui.set_notes_income(model(labels(true)));
+    ui.set_notes_expense(model(labels(false)));
+    refresh_milestones(ui, l);
     refresh_history(ui, l);
+
+    // accounts followed by savings pots (gold), for the transfer form
+    let mut targets = account_vms(ui, l);
+    for p in &l.savings {
+        targets.push(AccountVM {
+            id: POT_BASE + p.id as i32,
+            name: p.name.as_str().into(),
+            kind: t(lang, "savings").into(),
+            kind_id: 2,
+            balance: money::format_rp(p.amount).into(),
+            short: money::format_plain(p.amount).into(),
+            has_logo: false,
+            logo: Image::default(),
+            initial: p.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into(),
+            share: 0.0,
+            start: 0.0,
+            pct: SharedString::new(),
+            color: slint::Color::from_rgb_u8(0xF5, 0xB3, 0x01),
+        });
+    }
+    ui.set_tr_list(model(targets));
 
     // keep selections valid
     let ids: Vec<i32> = l.accounts.iter().map(|a| a.id as i32).collect();
     let first = ids.first().copied().unwrap_or(-1);
+    let tr_ids: Vec<i32> = ids.iter().copied().chain(l.savings.iter().map(|p| POT_BASE + p.id as i32)).collect();
     if !ids.contains(&ui.get_entry_account()) {
         ui.set_entry_account(first);
     }
-    if !ids.contains(&ui.get_tr_from()) {
+    if !tr_ids.contains(&ui.get_tr_from()) {
         ui.set_tr_from(first);
     }
-    if !ids.contains(&ui.get_tr_to()) || ui.get_tr_to() == ui.get_tr_from() {
-        ui.set_tr_to(ids.iter().copied().find(|i| *i != ui.get_tr_from()).unwrap_or(-1));
+    if !tr_ids.contains(&ui.get_tr_to()) || ui.get_tr_to() == ui.get_tr_from() {
+        ui.set_tr_to(tr_ids.iter().copied().find(|i| *i != ui.get_tr_from()).unwrap_or(-1));
     }
+}
+
+fn refresh_milestones(ui: &MainWindow, l: &Ledger) {
+    let vms: Vec<MilestoneVM> = l
+        .milestones
+        .iter()
+        .map(|m| {
+            let image = m.image.as_deref().and_then(|b| {
+                let key = fnv(b);
+                MS_CACHE.with(|c| {
+                    if let Some((k, img)) = c.borrow().get(&m.id) {
+                        if *k == key {
+                            return Some(img.clone());
+                        }
+                    }
+                    let img = to_slint_image(b)?;
+                    c.borrow_mut().insert(m.id, (key, img.clone()));
+                    Some(img)
+                })
+            });
+            MilestoneVM {
+                id: m.id as i32,
+                title: m.title.as_str().into(),
+                link: m.link.as_str().into(),
+                has_link: !m.link.is_empty(),
+                has_image: image.is_some(),
+                image: image.unwrap_or_default(),
+            }
+        })
+        .collect();
+    MS_CACHE.with(|c| c.borrow_mut().retain(|id, _| l.milestones.iter().any(|m| m.id == *id)));
+    ui.set_milestones(model(vms));
+}
+
+/// Fill the recap sheet (selected months, totals) from the current choices.
+fn refresh_recap(ui: &MainWindow, l: &Ledger, sel: &BTreeSet<(i32, u8)>) {
+    let lang = l.settings.lang;
+    let year = ui.get_recap_year();
+    ui.set_recap_sel(model((1..=12u8).map(|m| sel.contains(&(year, m))).collect()));
+    let scope = if ui.get_recap_mode() == 1 { Scope::Year(year) } else { Scope::Months(sel.iter().copied().collect()) };
+    let r = l.recap(&scope);
+    let signed = |v: i64| if v < 0 { format!("-{}", money::format_rp(-v)) } else { money::format_rp(v) };
+    ui.set_recap_period(r.period_label(lang).into());
+    ui.set_recap_income(money::format_rp(r.income).into());
+    ui.set_recap_expense(money::format_rp(r.expense).into());
+    ui.set_recap_net(signed(r.net()).into());
+    ui.set_recap_net_neg(r.net() < 0);
+    ui.set_recap_count(format!("{} {}", r.count(), t(lang, "entries")).into());
 }
 
 /// Persist, refresh the screen and push the new snapshot to the widget.
@@ -506,7 +615,7 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
     platform::set_dir(dir.clone());
     platform::init();
     let ui = MainWindow::new()?;
-    let state: Shared = Rc::new(RefCell::new(State { dir, ledger: None, vault: None, pending_logo: None }));
+    let state: Shared = Rc::new(RefCell::new(State { dir, ledger: None, vault: None, pending_logo: None, ms_image: None, ms_remove_image: false, recap_sel: BTreeSet::new() }));
 
     apply_lang(&ui, Lang::En);
     load_prefs(&ui, &state.borrow());
@@ -579,6 +688,21 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
                             Err(e) => toast(&ui, err_key(&e), false),
                         }
                     }
+                    3 => {
+                        // shrink first; if the picture is still big, try smaller
+                        let small = normalize_image(&data, 800, true)
+                            .filter(|b| b.len() <= vtm_core::ledger::MAX_MILESTONE_IMAGE)
+                            .or_else(|| normalize_image(&data, 500, true).filter(|b| b.len() <= vtm_core::ledger::MAX_MILESTONE_IMAGE));
+                        match small {
+                            Some(jpg) => {
+                                ui.set_ms_preview(to_slint_image(&jpg).unwrap_or_default());
+                                ui.set_ms_has_image(true);
+                                s.ms_image = Some(jpg);
+                                s.ms_remove_image = false;
+                            }
+                            None => toast(&ui, "err_image", false),
+                        }
+                    }
                     _ => match vault::restore_bytes(&data, &ui.get_backup_password()) {
                         Ok(restored) => {
                             apply_settings(&ui, &restored, true);
@@ -640,6 +764,12 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
                 let Some(ui) = weak.upgrade() else { return false };
                 if ui.get_entry_open() {
                     ui.set_entry_open(false);
+                } else if ui.get_recap_open() {
+                    ui.set_recap_open(false);
+                } else if ui.get_ms_edit_open() {
+                    ui.set_ms_edit_open(false);
+                } else if ui.get_ms_open() {
+                    ui.set_ms_open(false);
                 } else if ui.get_edit_open() {
                     ui.set_edit_open(false);
                 } else if ui.get_savings_open() {
@@ -720,7 +850,13 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
             let date_text = ui.get_tr_date();
             let date = if date_text.trim().is_empty() { Some(today()) } else { Date::parse(&date_text) };
             let Some(date) = date else { return toast(&ui, "err_date", false) };
-            match ledger.transfer(from as u32, to as u32, amount, date) {
+            let res = match (from >= POT_BASE, to >= POT_BASE) {
+                (false, false) => ledger.transfer(from as u32, to as u32, amount, date),
+                (false, true) => ledger.transfer_savings(from as u32, (to - POT_BASE) as u32, amount, date, true),
+                (true, false) => ledger.transfer_savings(to as u32, (from - POT_BASE) as u32, amount, date, false),
+                (true, true) => Err(LedgerError::NoSuchAccount), // savings to savings is not a transfer
+            };
+            match res {
                 Ok(()) => {
                     ui.set_tr_amount(SharedString::new());
                     if commit(&ui, &mut s) {
@@ -832,6 +968,258 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Err(e) => toast(&ui, err_key(&e), false),
+            }
+        });
+    }
+
+    // ---- layout of the choice lists + note options
+    {
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_set_layout(move |which, wrap| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            if let Some(l) = s.ledger.as_mut() {
+                match which {
+                    0 => l.settings.wrap_accounts = wrap,
+                    1 => l.settings.wrap_notes = wrap,
+                    _ => l.settings.wrap_amounts = wrap,
+                }
+                apply_settings(&ui, l, false);
+                commit(&ui, &mut s);
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_note_add(move |income| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            match l.add_note(income, &ui.get_note_new()) {
+                Ok(()) => {
+                    ui.set_note_new(SharedString::new());
+                    if commit(&ui, &mut s) {
+                        toast(&ui, "saved", true);
+                    }
+                }
+                Err(e) => toast(&ui, err_key(&e), false),
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_note_save(move |income, idx| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            match l.rename_note(income, idx.max(0) as usize, &ui.get_note_edit_text()) {
+                Ok(()) => {
+                    ui.set_note_edit_idx(-1);
+                    if commit(&ui, &mut s) {
+                        toast(&ui, "saved", true);
+                    }
+                }
+                Err(e) => toast(&ui, err_key(&e), false),
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_note_delete(move |income, idx| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            if l.remove_note(income, idx.max(0) as usize).is_ok() {
+                ui.set_note_edit_idx(-1);
+                commit(&ui, &mut s);
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_note_move(move |income, from, to| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            if l.move_note(income, from.max(0) as usize, to.max(0) as usize).is_ok() {
+                ui.set_note_edit_idx(-1);
+                commit(&ui, &mut s);
+            }
+        });
+    }
+
+    // ---- milestones
+    {
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_ms_new(move || {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            s.ms_image = None;
+            s.ms_remove_image = false;
+            ui.set_ms_edit_id(-1);
+            ui.set_ms_title(SharedString::new());
+            ui.set_ms_link(SharedString::new());
+            ui.set_ms_has_image(false);
+            ui.set_ms_preview(Image::default());
+            ui.set_ms_edit_open(true);
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_ms_edit(move |id| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            s.ms_image = None;
+            s.ms_remove_image = false;
+            let Some(m) = s.ledger.as_ref().and_then(|l| l.milestones.iter().find(|m| m.id == id as u32)) else { return };
+            let preview = m.image.as_deref().and_then(to_slint_image);
+            ui.set_ms_edit_id(id);
+            ui.set_ms_title(m.title.as_str().into());
+            ui.set_ms_link(m.link.as_str().into());
+            ui.set_ms_has_image(preview.is_some());
+            ui.set_ms_preview(preview.unwrap_or_default());
+            ui.set_ms_edit_open(true);
+        });
+        let weak = ui.as_weak();
+        ui.on_ms_pick_image(move || {
+            let ui = weak.upgrade().unwrap();
+            if !platform::pick_file(3) {
+                toast(&ui, "err_image", false);
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_ms_remove_image(move || {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            s.ms_image = None;
+            s.ms_remove_image = true;
+            ui.set_ms_has_image(false);
+            ui.set_ms_preview(Image::default());
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_ms_save(move || {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let (title, link, id) = (ui.get_ms_title(), ui.get_ms_link(), ui.get_ms_edit_id());
+            let new_image = s.ms_image.clone();
+            let remove = s.ms_remove_image;
+            let Some(l) = s.ledger.as_mut() else { return };
+            let res = if id < 0 {
+                l.add_milestone(&title, &link, new_image).map(|_| ())
+            } else {
+                let edit = match new_image {
+                    Some(b) => ImageEdit::Set(b),
+                    None if remove => ImageEdit::Remove,
+                    None => ImageEdit::Keep,
+                };
+                l.edit_milestone(id as u32, &title, &link, edit)
+            };
+            match res {
+                Ok(()) => {
+                    s.ms_image = None;
+                    s.ms_remove_image = false;
+                    ui.set_ms_edit_open(false);
+                    if commit(&ui, &mut s) {
+                        toast(&ui, "saved", true);
+                    }
+                }
+                Err(e) => toast(&ui, err_key(&e), false),
+            }
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_ms_delete(move |id| {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(l) = s.ledger.as_mut() else { return };
+            if l.remove_milestone(id as u32) && commit(&ui, &mut s) {
+                toast(&ui, "deleted", true);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_ms_open_link(move |url| {
+            let ui = weak.upgrade().unwrap();
+            // only validated http(s) links ever reach the system
+            match vtm_core::ledger::normalize_link(&url) {
+                Ok(safe) if !safe.is_empty() => {
+                    if !platform::open_url(&safe) {
+                        toast(&ui, "err_generic", false);
+                    }
+                }
+                _ => toast(&ui, "err_link", false),
+            }
+        });
+    }
+
+    // ---- history recap (PDF / CSV)
+    {
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_recap_show(move || {
+            let ui = weak.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let now = today();
+            ui.set_recap_year(now.y);
+            ui.set_recap_mode(0);
+            ui.set_recap_path(SharedString::new());
+            let State { ledger, recap_sel, .. } = &mut *s;
+            recap_sel.clear();
+            recap_sel.insert((now.y, now.m));
+            if let Some(l) = ledger.as_ref() {
+                refresh_recap(&ui, l, recap_sel);
+            }
+        });
+        // every small recap action just changes the choice and redraws the preview
+        let redo = |st: &Shared, ui: &MainWindow, f: &dyn Fn(&mut BTreeSet<(i32, u8)>, i32)| {
+            let mut s = st.borrow_mut();
+            let State { ledger, recap_sel, .. } = &mut *s;
+            f(recap_sel, ui.get_recap_year());
+            if let Some(l) = ledger.as_ref() {
+                refresh_recap(ui, l, recap_sel);
+            }
+        };
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_recap_toggle(move |i| {
+            let ui = weak.upgrade().unwrap();
+            redo(&st, &ui, &|sel, year| {
+                let key = (year, (i.clamp(0, 11) + 1) as u8);
+                if !sel.remove(&key) {
+                    sel.insert(key);
+                }
+            });
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_recap_step_year(move |d| {
+            let ui = weak.upgrade().unwrap();
+            ui.set_recap_year((ui.get_recap_year() + d).clamp(1900, 9999));
+            redo(&st, &ui, &|_, _| {});
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_recap_set_mode(move |m| {
+            let ui = weak.upgrade().unwrap();
+            ui.set_recap_mode(m.clamp(0, 1));
+            redo(&st, &ui, &|_, _| {});
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_recap_all(move || {
+            let ui = weak.upgrade().unwrap();
+            redo(&st, &ui, &|sel, year| {
+                for m in 1..=12u8 {
+                    sel.insert((year, m));
+                }
+            });
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_recap_clear(move || {
+            let ui = weak.upgrade().unwrap();
+            redo(&st, &ui, &|sel, _| sel.clear());
+        });
+        let (weak, st) = (ui.as_weak(), state.clone());
+        ui.on_recap_export(move |pdf| {
+            let ui = weak.upgrade().unwrap();
+            let s = st.borrow();
+            let Some(l) = s.ledger.as_ref() else { return };
+            let scope = if ui.get_recap_mode() == 1 { Scope::Year(ui.get_recap_year()) } else { Scope::Months(s.recap_sel.iter().copied().collect()) };
+            let r = l.recap(&scope);
+            if r.count() == 0 {
+                return toast(&ui, "recap_empty", false);
+            }
+            let lang = l.settings.lang;
+            let bytes = if pdf { export::pdf(&r, lang, today()) } else { export::csv(&r, lang, today()) };
+            let name = export::file_name(&r, pdf);
+            if platform::save_file(&name, &bytes) {
+                ui.set_recap_path(platform::saved_location(&name).into());
+                toast(&ui, "recap_saved", true);
+            } else {
+                toast(&ui, "err_generic", false);
             }
         });
     }
@@ -1073,6 +1461,15 @@ pub fn run(dir: PathBuf) -> Result<(), slint::PlatformError> {
         if let Ok(v) = std::env::var("VTM_DEV_OVERLAY") {
             if v == "savings" {
                 ui.set_savings_open(true);
+            } else if v == "ms" {
+                ui.invoke_ms_new();
+                ui.set_ms_title("Sepatu lari".into());
+                ui.set_ms_link("tokoku.id/sepatu".into());
+            } else if v == "ms-list" {
+                ui.set_ms_open(true);
+            } else if v == "recap" {
+                ui.invoke_recap_show();
+                ui.set_recap_open(true);
             } else if v == "edit" {
                 ui.set_edit_id(2);
                 ui.set_edit_name("GoPay".into());
