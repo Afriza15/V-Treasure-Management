@@ -107,9 +107,11 @@ class QuickEntryActivity : Activity() {
         // note + category chips
         root.addView(label(if (id) "KETERANGAN" else "NOTE"))
         note = input("...", InputType.TYPE_CLASS_TEXT); root.addView(note)
-        // income offers "Salary"; expenses offer the spending categories
+        // the note choices come from the app (the user can edit them in Settings); older snapshots fall back to the defaults
         val other = if (id) "Lainnya" else "Other"
-        val cats = if (income) listOf(if (id) "Gaji" else "Salary", other)
+        val saved = snap.optJSONArray(if (income) "notes_income" else "notes_expense")
+        val cats = if (saved != null) (0 until saved.length()).map { saved.optString(it) }.filter { it.isNotBlank() }
+            else if (income) listOf(if (id) "Gaji" else "Salary", other)
             else if (id) listOf("Makanan/Minuman", "Main", "Belanja", "TopUp", "Game", other)
             else listOf("Food/Drink", "Play", "Shopping", "TopUp", "Game", other)
         val catRow = row()
