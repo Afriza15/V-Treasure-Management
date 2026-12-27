@@ -148,7 +148,7 @@ mod imp {
         .unwrap_or_default()
     }
 
-    /// Open the system file picker. kind: 0 = account logo, 1 = background, 2 = backup file.
+    /// Open the system file picker. kind: 0 = account logo, 1 = background, 2 = backup file, 3 = milestone picture.
     pub fn pick_file(kind: i32) -> bool {
         with_bridge(|env, _a, cls| {
             env.call_static_method(cls, "pickFile", "(I)Z", &[JValue::Int(kind)])
@@ -172,6 +172,22 @@ mod imp {
 
     pub fn backup_location() -> String {
         String::new()
+    }
+
+    /// Where a saved export ends up. On Android the user picks the place in the system dialog.
+    pub fn saved_location(_name: &str) -> String {
+        String::new()
+    }
+
+    /// Open a web address in the browser (the caller has already checked it is a plain http/https link).
+    pub fn open_url(url: &str) -> bool {
+        with_bridge(|env, _a, cls| {
+            let u = env.new_string(url).map_err(|e| e.to_string())?;
+            env.call_static_method(cls, "openUrl", "(Ljava/lang/String;)Z", &[JValue::Object(&u)])
+                .and_then(|v| v.z())
+                .map_err(|e| describe(env, e))
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -235,8 +251,30 @@ mod imp {
         }
     }
 
-    pub fn save_file(_name: &str, bytes: &[u8]) -> bool {
-        std::fs::write(backup_file(), bytes).is_ok()
+    /// Names are reduced to letters, digits, '.', '-' and '_' so nothing can escape the data folder.
+    fn export_path(name: &str) -> PathBuf {
+        let clean: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).collect();
+        let clean = clean.trim_start_matches('.');
+        dir().join(if clean.is_empty() { "VTM-export" } else { clean })
+    }
+
+    pub fn save_file(name: &str, bytes: &[u8]) -> bool {
+        std::fs::write(export_path(name), bytes).is_ok()
+    }
+
+    pub fn saved_location(name: &str) -> String {
+        format!("{}", export_path(name).display())
+    }
+
+    pub fn open_url(url: &str) -> bool {
+        // arguments are passed one by one (never through a shell)
+        #[cfg(target_os = "windows")]
+        let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+        #[cfg(target_os = "macos")]
+        let r = std::process::Command::new("open").arg(url).spawn();
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let r = std::process::Command::new("xdg-open").arg(url).spawn();
+        r.is_ok()
     }
 
     pub fn backup_location() -> String {
