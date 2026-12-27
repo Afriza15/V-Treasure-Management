@@ -21,6 +21,21 @@ object Bridge {
         try { nativeBack() } catch (e: UnsatisfiedLinkError) { exitApp() }
     }
 
+    /** Opens a plain http/https link in the browser (needs no internet permission of our own). */
+    @JvmStatic fun openUrl(url: String): Boolean {
+        val a = activity ?: return false
+        val low = url.lowercase()
+        if (!(low.startsWith("https://") || low.startsWith("http://")) || url.length > 600) return false
+        return try {
+            a.runOnUiThread {
+                try {
+                    a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(android.content.Intent.CATEGORY_BROWSABLE))
+                } catch (e: Exception) { }
+            }
+            true
+        } catch (e: Exception) { false }
+    }
+
     @JvmStatic fun exitApp() {
         val a = activity ?: return
         a.runOnUiThread { a.finish() }
