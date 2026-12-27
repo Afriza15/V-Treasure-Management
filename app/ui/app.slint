@@ -33,6 +33,15 @@ export struct PotVM {
     amount: string,
 }
 
+export struct MilestoneVM {
+    id: int,
+    title: string,
+    link: string,
+    has-link: bool,
+    has-image: bool,
+    image: image,
+}
+
 export struct ChartPt {
     x: float,
     yi: float,
@@ -204,12 +213,15 @@ component Chip inherits Rectangle {
     border-radius: 20px;
     background: root.on ? Theme.accent : root.fill;
     lbl := Text {
+        x: 8px;
+        width: parent.width - 16px;
         text: root.text;
         color: root.on ? Theme.on-accent : Theme.text;
         font-size: 14px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 
     fs := FocusScope {
@@ -263,17 +275,32 @@ component SheetGrip inherits Rectangle {
 
 component PresetGrid inherits Rectangle {
     in property <[PresetVM]> items;
+    in property <bool> wrap: true;
     callback picked(string);
     property <length> gap: 8px;
     property <length> cw: (self.width - 2 * root.gap) / 3;
-    height: Math.ceil(root.items.length / 3) * 48px;
-    for p[i] in root.items: Chip {
-        x: Math.mod(i, 3) * (root.cw + root.gap);
-        y: Math.floor(i / 3) * 48px;
-        width: root.cw;
-        text: p.label;
-        clicked => {
-            root.picked(p.value);
+    height: root.wrap ? Math.ceil(root.items.length / 3) * 48px : 44px;
+    if root.wrap: Rectangle {
+        for p[i] in root.items: Chip {
+            x: Math.mod(i, 3) * (root.cw + root.gap);
+            y: Math.floor(i / 3) * 48px;
+            width: root.cw;
+            text: p.label;
+            clicked => {
+                root.picked(p.value);
+            }
+        }
+    }
+    if !root.wrap: Flickable {
+        height: 44px;
+        HorizontalLayout {
+            spacing: 8px;
+            for p in root.items: Chip {
+                text: p.label;
+                clicked => {
+                    root.picked(p.value);
+                }
+            }
         }
     }
 }
@@ -307,6 +334,7 @@ component AccChip inherits Rectangle {
             font-size: 14px;
             font-weight: 600;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 
@@ -319,6 +347,197 @@ component AccChip inherits Rectangle {
         clicked => {
             fs.focus();
             root.clicked();
+        }
+    }
+}
+
+component AccPicker inherits Rectangle {
+    in property <[AccountVM]> items;
+    in property <int> sel;
+    in property <bool> wrap: true;
+    callback picked(int);
+    property <length> gap: 8px;
+    property <length> cw: (self.width - root.gap) / 2;
+    height: root.wrap ? Math.ceil(root.items.length / 2) * 52px : 48px;
+    if root.wrap: Rectangle {
+        for acc[i] in root.items: AccChip {
+            x: Math.mod(i, 2) * (root.cw + root.gap);
+            y: Math.floor(i / 2) * 52px;
+            width: root.cw;
+            acc: acc;
+            on: root.sel == acc.id;
+            clicked => {
+                root.picked(acc.id);
+            }
+        }
+    }
+    if !root.wrap: Flickable {
+        height: 48px;
+        HorizontalLayout {
+            spacing: 8px;
+            for acc in root.items: AccChip {
+                acc: acc;
+                on: root.sel == acc.id;
+                clicked => {
+                    root.picked(acc.id);
+                }
+            }
+        }
+    }
+}
+
+component NotePicker inherits Rectangle {
+    in property <[string]> items;
+    in property <bool> wrap: true;
+    callback picked(string);
+    property <length> gap: 8px;
+    property <length> cw: (self.width - root.gap) / 2;
+    height: root.items.length == 0 ? 0px : (root.wrap ? Math.ceil(root.items.length / 2) * 48px : 44px);
+    if root.wrap: Rectangle {
+        for n[i] in root.items: Chip {
+            x: Math.mod(i, 2) * (root.cw + root.gap);
+            y: Math.floor(i / 2) * 48px;
+            width: root.cw;
+            text: n;
+            clicked => {
+                root.picked(n);
+            }
+        }
+    }
+    if !root.wrap: Flickable {
+        height: 44px;
+        HorizontalLayout {
+            spacing: 8px;
+            for n in root.items: Chip {
+                text: n;
+                clicked => {
+                    root.picked(n);
+                }
+            }
+        }
+    }
+}
+
+component SmallBtn inherits Rectangle {
+    in property <string> text;
+    in property <int> icon: 0; // 0 text, 1 up, 2 down, 3 pencil, 4 cross, 5 check
+    in property <color> fill: Theme.sheet;
+    in property <color> txt: Theme.text;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: root.fill;
+    opacity: root.enabled ? 1.0 : 0.3;
+    property <string> cmd: root.icon == 1 ? "M3 12 L9 6 L15 12" : root.icon == 2 ? "M3 6 L9 12 L15 6" : root.icon == 3 ? "M3 15 L3.8 11.5 L12.5 2.8 L15.2 5.5 L6.5 14.2 Z M10.8 4.5 L13.5 7.2" : root.icon == 4 ? "M4 4 L14 14 M14 4 L4 14" : "M3 9.5 L7 13.5 L15 4.5";
+    if root.icon == 0: Text {
+        text: root.text;
+        color: root.txt;
+        font-size: 16px;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.icon != 0: Path {
+        x: (parent.width - 18px) / 2;
+        y: (parent.height - 18px) / 2;
+        width: 18px;
+        height: 18px;
+        viewbox-width: 18;
+        viewbox-height: 18;
+        commands: root.cmd;
+        stroke: root.txt;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: transparent;
+    }
+
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+}
+
+component MilestoneCard inherits Rectangle {
+    in property <MilestoneVM> m;
+    in property <bool> armed;
+    callback edit();
+    callback remove();
+    callback open-link();
+    border-radius: 24px;
+    background: Theme.field;
+    clip: true;
+    height: mcol.preferred-height;
+    mcol := VerticalLayout {
+        if root.m.has-image: Rectangle {
+            height: 170px;
+            clip: true;
+            Image {
+                source: root.m.image;
+                width: parent.width;
+                height: parent.height;
+                image-fit: cover;
+            }
+        }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: root.m.title;
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 800;
+                wrap: word-wrap;
+            }
+
+            if root.m.has-link: Text {
+                text: root.m.link;
+                color: Theme.neutral;
+                font-size: 13px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                if root.m.has-link: PButton {
+                    text: Tr.open-link;
+                    height: 44px;
+                    font: 13px;
+                    clicked => {
+                        root.open-link();
+                    }
+                }
+                PButton {
+                    text: Tr.edit;
+                    height: 44px;
+                    font: 13px;
+                    fill: Theme.sheet;
+                    txt: Theme.text;
+                    clicked => {
+                        root.edit();
+                    }
+                }
+
+                PButton {
+                    text: root.armed ? Tr.tap-delete : Tr.remove;
+                    height: 44px;
+                    font: 13px;
+                    fill: Theme.expense;
+                    txt: #FFFFFF;
+                    clicked => {
+                        root.remove();
+                    }
+                }
+            }
         }
     }
 }
@@ -1133,6 +1352,82 @@ export component MainWindow inherits Window {
     in-out property <string> pot-name;
     in-out property <string> pot-amount;
 
+    // how the lists of choices are laid out (true = downwards, false = swipe sideways)
+    in property <bool> wrap-accounts: true;
+    in property <bool> wrap-notes: true;
+    in property <bool> wrap-amounts: true;
+    callback set-layout(int, bool);
+
+    // note options (editable in Settings)
+    in property <[string]> notes-income;
+    in property <[string]> notes-expense;
+    in-out property <int> note-tab: 1; // 0 income, 1 expense
+    in-out property <int> note-edit-idx: -1;
+    in-out property <string> note-edit-text;
+    in-out property <string> note-new;
+    callback note-add(bool);
+    callback note-save(bool, int);
+    callback note-delete(bool, int);
+    callback note-move(bool, int, int);
+
+    // transfer targets: accounts followed by savings pots
+    in property <[AccountVM]> tr-list;
+
+    // milestones (reached from the basket button on Home)
+    in property <[MilestoneVM]> milestones;
+    in-out property <bool> ms-open: false;
+    property <float> ms-t: root.ms-open ? 1.0 : 0.0;
+    animate ms-t {
+        duration: 300ms;
+        easing: ease-in-out;
+    }
+    in-out property <bool> ms-edit-open: false;
+    in-out property <length> ms-drag: 0px;
+    in-out property <bool> ms-dragging: false;
+    animate ms-drag {
+        duration: root.ms-dragging ? 0ms : 200ms;
+        easing: ease-out;
+    }
+    in-out property <int> ms-edit-id: -1;
+    in-out property <string> ms-title;
+    in-out property <string> ms-link;
+    in property <image> ms-preview;
+    in property <bool> ms-has-image: false;
+    in-out property <int> ms-armed: -1;
+    callback ms-new();
+    callback ms-edit(int);
+    callback ms-pick-image();
+    callback ms-remove-image();
+    callback ms-save();
+    callback ms-delete(int);
+    callback ms-open-link(string);
+
+    // history recap (PDF / CSV)
+    in-out property <bool> recap-open: false;
+    in-out property <length> recap-drag: 0px;
+    in-out property <bool> recap-dragging: false;
+    animate recap-drag {
+        duration: root.recap-dragging ? 0ms : 200ms;
+        easing: ease-out;
+    }
+    in-out property <int> recap-mode: 0; // 0 chosen months, 1 whole year
+    in-out property <int> recap-year: 2026;
+    in property <[bool]> recap-sel;
+    in property <string> recap-period;
+    in property <string> recap-income;
+    in property <string> recap-expense;
+    in property <string> recap-net;
+    in property <bool> recap-net-neg: false;
+    in property <string> recap-count;
+    in property <string> recap-path;
+    callback recap-show();
+    callback recap-toggle(int);
+    callback recap-step-year(int);
+    callback recap-set-mode(int);
+    callback recap-all();
+    callback recap-clear();
+    callback recap-export(bool);
+
     // history graph
     in-out property <bool> graph-show: true;
     in-out property <int> graph-mode: 0;
@@ -1226,6 +1521,11 @@ export component MainWindow inherits Window {
     callback export-backup();
     callback import-backup();
 
+    property <[string]> cur-notes: root.note-tab == 0 ? root.notes-income : root.notes-expense;
+    pure function wrap-of(k: int) -> bool {
+        return k == 0 ? root.wrap-accounts : k == 1 ? root.wrap-notes : root.wrap-amounts;
+    }
+
     property <length> chart-h: (Math.min(root.width, 520px) - 40px - 78px) * 0.36 + 48px;
     pure function shown(i: int) -> bool {
         return root.morphing ? (i == root.page || i == root.prev-page) : Math.abs(i - root.view) < 1.0;
@@ -1235,6 +1535,9 @@ export component MainWindow inherits Window {
     public function goto(i: int) {
         root.savings-open = false;
         root.edit-open = false;
+        root.ms-open = false;
+        root.ms-edit-open = false;
+        root.recap-open = false;
         if (i == root.page) {
             return;
         }
@@ -1311,6 +1614,54 @@ export component MainWindow inherits Window {
                     open: !root.hidden;
                     clicked => {
                         root.hidden = !root.hidden;
+                    }
+                }
+
+                // milestones (wish list): shopping cart
+                Rectangle {
+                    x: parent.width - 64px - 52px;
+                    y: 6px;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: #FFFFFF22;
+                    Path {
+                        x: (parent.width - 26px) / 2;
+                        y: (parent.height - 22px) / 2 - 1px;
+                        width: 26px;
+                        height: 22px;
+                        viewbox-width: 26;
+                        viewbox-height: 22;
+                        commands: "M1 2 H5 L7.6 14 H20.5 L23.5 5.5 H6";
+                        stroke: #FFFFFF;
+                        stroke-width: 2.2px;
+                        stroke-line-join: round;
+                        stroke-line-cap: round;
+                        fill: transparent;
+                    }
+
+                    Rectangle {
+                        x: (parent.width - 26px) / 2 + 7px;
+                        y: (parent.height - 22px) / 2 + 17px;
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 3px;
+                        background: #FFFFFF;
+                    }
+
+                    Rectangle {
+                        x: (parent.width - 26px) / 2 + 16px;
+                        y: (parent.height - 22px) / 2 + 17px;
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 3px;
+                        background: #FFFFFF;
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            root.ms-open = true;
+                        }
                     }
                 }
             }
@@ -1802,17 +2153,12 @@ export component MainWindow inherits Window {
                             text: Tr.from;
                         }
 
-                        Flickable {
-                            height: 48px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                for acc in root.accounts: AccChip {
-                                    acc: acc;
-                                    on: root.tr-from == acc.id;
-                                    clicked => {
-                                        root.tr-from = acc.id;
-                                    }
-                                }
+                        AccPicker {
+                            items: root.tr-list;
+                            sel: root.tr-from;
+                            wrap: root.wrap-accounts;
+                            picked(id) => {
+                                root.tr-from = id;
                             }
                         }
 
@@ -1820,17 +2166,12 @@ export component MainWindow inherits Window {
                             text: Tr.to;
                         }
 
-                        Flickable {
-                            height: 48px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                for acc in root.accounts: AccChip {
-                                    acc: acc;
-                                    on: root.tr-to == acc.id;
-                                    clicked => {
-                                        root.tr-to = acc.id;
-                                    }
-                                }
+                        AccPicker {
+                            items: root.tr-list;
+                            sel: root.tr-to;
+                            wrap: root.wrap-accounts;
+                            picked(id) => {
+                                root.tr-to = id;
                             }
                         }
 
@@ -1861,6 +2202,7 @@ export component MainWindow inherits Window {
 
                         PresetGrid {
                             items: root.presets;
+                            wrap: root.wrap-amounts;
                             picked(v) => {
                                 root.tr-amount = v;
                             }
@@ -1910,6 +2252,30 @@ export component MainWindow inherits Window {
                     font-size: 26px;
                     font-weight: 800;
                     vertical-alignment: center;
+                }
+
+                Rectangle {
+                    x: parent.width - 20px - 112px;
+                    y: 10px;
+                    width: 112px;
+                    height: 38px;
+                    border-radius: 19px;
+                    background: Theme.accent;
+                    Text {
+                        text: Tr.recap;
+                        color: Theme.on-accent;
+                        font-size: 15px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    TouchArea {
+                        clicked => {
+                            root.recap-show();
+                            root.recap-open = true;
+                        }
+                    }
                 }
 
                 if root.graph-show: LineChart {
@@ -2130,7 +2496,7 @@ export component MainWindow inherits Window {
                     x: root.settings-page != 0 ? 72px : 20px;
                     y: 8px;
                     height: 40px;
-                    text: root.settings-page == 2 ? Tr.personalize : root.settings-page == 3 ? Tr.language : root.settings-page == 4 ? Tr.quick-amounts : root.settings-page == 5 ? Tr.backup : root.settings-page == 6 ? Tr.graph : root.settings-page == 7 ? Tr.default-account : Tr.settings;
+                    text: root.settings-page == 2 ? Tr.personalize : root.settings-page == 3 ? Tr.language : root.settings-page == 4 ? Tr.quick-amounts : root.settings-page == 5 ? Tr.backup : root.settings-page == 6 ? Tr.graph : root.settings-page == 7 ? Tr.default-account : root.settings-page == 8 ? Tr.layout : root.settings-page == 9 ? Tr.note-options : Tr.settings;
                     color: Theme.on-header;
                     font-size: 24px;
                     font-weight: 800;
@@ -2183,6 +2549,20 @@ export component MainWindow inherits Window {
                                 text: Tr.quick-amounts;
                                 clicked => {
                                     root.settings-page = 4;
+                                }
+                            }
+
+                            MenuRow {
+                                text: Tr.note-options;
+                                clicked => {
+                                    root.settings-page = 9;
+                                }
+                            }
+
+                            MenuRow {
+                                text: Tr.layout;
+                                clicked => {
+                                    root.settings-page = 8;
                                 }
                             }
 
@@ -2379,17 +2759,12 @@ export component MainWindow inherits Window {
                                 text: Tr.default-income;
                             }
 
-                            Flickable {
-                                height: 48px;
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    for acc in root.accounts: AccChip {
-                                        acc: acc;
-                                        on: root.default-income == acc.id;
-                                        clicked => {
-                                            root.set-default-account(true, acc.id);
-                                        }
-                                    }
+                            AccPicker {
+                                items: root.accounts;
+                                sel: root.default-income;
+                                wrap: root.wrap-accounts;
+                                picked(id) => {
+                                    root.set-default-account(true, id);
                                 }
                             }
 
@@ -2397,17 +2772,12 @@ export component MainWindow inherits Window {
                                 text: Tr.default-expense;
                             }
 
-                            Flickable {
-                                height: 48px;
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    for acc in root.accounts: AccChip {
-                                        acc: acc;
-                                        on: root.default-expense == acc.id;
-                                        clicked => {
-                                            root.set-default-account(false, acc.id);
-                                        }
-                                    }
+                            AccPicker {
+                                items: root.accounts;
+                                sel: root.default-expense;
+                                wrap: root.wrap-accounts;
+                                picked(id) => {
+                                    root.set-default-account(false, id);
                                 }
                             }
 
@@ -2481,6 +2851,169 @@ export component MainWindow inherits Window {
                                 text: Tr.save;
                                 clicked => {
                                     root.save-presets();
+                                }
+                            }
+                        }
+
+                        // ---- layout of the choice lists
+                        if root.settings-page == 8: VerticalLayout {
+                            spacing: 14px;
+                            Text {
+                                text: Tr.layout-hint;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+
+                            for title[k] in [Tr.layout-accounts, Tr.layout-notes, Tr.layout-amounts]: VerticalLayout {
+                                spacing: 8px;
+                                Cap {
+                                    text: title;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    PButton {
+                                        text: Tr.layout-down;
+                                        height: 54px;
+                                        fill: root.wrap-of(k) ? Theme.accent : Theme.field;
+                                        txt: root.wrap-of(k) ? Theme.on-accent : Theme.text;
+                                        clicked => {
+                                            root.set-layout(k, true);
+                                        }
+                                    }
+
+                                    PButton {
+                                        text: Tr.layout-swipe;
+                                        height: 54px;
+                                        fill: !root.wrap-of(k) ? Theme.accent : Theme.field;
+                                        txt: !root.wrap-of(k) ? Theme.on-accent : Theme.text;
+                                        clicked => {
+                                            root.set-layout(k, false);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---- note options (add / rename / remove / reorder)
+                        if root.settings-page == 9: VerticalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: Tr.note-hint;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Chip {
+                                    text: Tr.income;
+                                    on: root.note-tab == 0;
+                                    clicked => {
+                                        root.note-tab = 0;
+                                        root.note-edit-idx = -1;
+                                    }
+                                }
+
+                                Chip {
+                                    text: Tr.expense;
+                                    on: root.note-tab == 1;
+                                    clicked => {
+                                        root.note-tab = 1;
+                                        root.note-edit-idx = -1;
+                                    }
+                                }
+                            }
+
+                            for n[i] in root.cur-notes: Rectangle {
+                                height: 60px;
+                                border-radius: 18px;
+                                background: Theme.field;
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 6px;
+                                    if root.note-edit-idx != i: Text {
+                                        text: n;
+                                        color: Theme.text;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                    if root.note-edit-idx != i: SmallBtn {
+                                        icon: 1;
+                                        enabled: i > 0;
+                                        clicked => {
+                                            root.note-move(root.note-tab == 0, i, i - 1);
+                                        }
+                                    }
+                                    if root.note-edit-idx != i: SmallBtn {
+                                        icon: 2;
+                                        enabled: i < root.cur-notes.length - 1;
+                                        clicked => {
+                                            root.note-move(root.note-tab == 0, i, i + 1);
+                                        }
+                                    }
+                                    if root.note-edit-idx != i: SmallBtn {
+                                        icon: 3;
+                                        clicked => {
+                                            root.note-edit-text = n;
+                                            root.note-edit-idx = i;
+                                        }
+                                    }
+                                    if root.note-edit-idx != i: SmallBtn {
+                                        icon: 4;
+                                        fill: Theme.expense.with-alpha(0.15);
+                                        txt: Theme.expense;
+                                        clicked => {
+                                            root.note-delete(root.note-tab == 0, i);
+                                        }
+                                    }
+                                    if root.note-edit-idx == i: Field {
+                                        text <=> root.note-edit-text;
+                                        fill: Theme.sheet;
+                                        height: 40px;
+                                        font: 15px;
+                                        horizontal-stretch: 1;
+                                    }
+                                    if root.note-edit-idx == i: SmallBtn {
+                                        icon: 5;
+                                        fill: Theme.accent;
+                                        txt: Theme.on-accent;
+                                        clicked => {
+                                            root.note-save(root.note-tab == 0, i);
+                                        }
+                                    }
+                                    if root.note-edit-idx == i: SmallBtn {
+                                        icon: 4;
+                                        clicked => {
+                                            root.note-edit-idx = -1;
+                                        }
+                                    }
+                                }
+                            }
+
+                            Cap {
+                                text: Tr.note-new;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Field {
+                                    text <=> root.note-new;
+                                    placeholder: Tr.note-new;
+                                }
+
+                                PButton {
+                                    text: Tr.note-add;
+                                    width: 100px;
+                                    clicked => {
+                                        root.note-add(root.note-tab == 0);
+                                    }
                                 }
                             }
                         }
@@ -2680,6 +3213,119 @@ export component MainWindow inherits Window {
                                             root.add-pot();
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===================================================== MILESTONES (hidden page)
+        if root.ms-t > 0.003: Rectangle {
+            opacity: root.ms-t;
+            transform-scale: 0.94 + 0.06 * root.ms-t;
+            Backdrop { }
+
+            TouchArea { }
+
+            VerticalLayout {
+                padding-top: root.top-pad;
+                Rectangle {
+                    height: 118px;
+                    Rectangle {
+                        x: 16px;
+                        y: 6px;
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: #FFFFFF22;
+                        Path {
+                            x: 15px;
+                            y: 13px;
+                            width: 14px;
+                            height: 18px;
+                            viewbox-width: 14;
+                            viewbox-height: 18;
+                            commands: "M11 1 L3 9 L11 17";
+                            stroke: #FFFFFF;
+                            stroke-width: 2.6px;
+                            stroke-line-join: round;
+                            stroke-line-cap: round;
+                            fill: transparent;
+                        }
+
+                        TouchArea {
+                            clicked => {
+                                root.ms-open = false;
+                            }
+                        }
+                    }
+
+                    Text {
+                        x: 72px;
+                        y: 8px;
+                        height: 40px;
+                        text: Tr.milestone;
+                        color: Theme.on-header;
+                        font-size: 26px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        x: 20px;
+                        y: 64px;
+                        width: parent.width - 40px;
+                        text: Tr.milestone-hint;
+                        color: Theme.on-header-muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Sheet {
+                    vertical-stretch: 1;
+                    Flickable {
+                        VerticalLayout {
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            padding-top: 22px;
+                            padding-bottom: 120px;
+                            spacing: 14px;
+                            alignment: start;
+                            PButton {
+                                text: "+ " + Tr.milestone-new;
+                                height: 56px;
+                                clicked => {
+                                    root.ms-new();
+                                }
+                            }
+
+                            if root.milestones.length == 0: Text {
+                                text: Tr.no-data;
+                                color: Theme.muted;
+                                font-size: 15px;
+                                horizontal-alignment: center;
+                                height: 90px;
+                                vertical-alignment: center;
+                            }
+                            for m in root.milestones: MilestoneCard {
+                                m: m;
+                                armed: root.ms-armed == m.id;
+                                edit => {
+                                    root.ms-edit(m.id);
+                                }
+                                remove => {
+                                    if (root.ms-armed == m.id) {
+                                        root.ms-armed = -1;
+                                        root.ms-delete(m.id);
+                                    } else {
+                                        root.ms-armed = m.id;
+                                    }
+                                }
+                                open-link => {
+                                    root.ms-open-link(m.link);
                                 }
                             }
                         }
@@ -2907,17 +3553,12 @@ export component MainWindow inherits Window {
                             text: Tr.account;
                         }
 
-                        Flickable {
-                            height: 48px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                for acc in root.accounts: AccChip {
-                                    acc: acc;
-                                    on: root.entry-account == acc.id;
-                                    clicked => {
-                                        root.entry-account = acc.id;
-                                    }
-                                }
+                        AccPicker {
+                            items: root.accounts;
+                            sel: root.entry-account;
+                            wrap: root.wrap-accounts;
+                            picked(id) => {
+                                root.entry-account = id;
                             }
                         }
 
@@ -2935,6 +3576,215 @@ export component MainWindow inherits Window {
 
                         PresetGrid {
                             items: root.presets;
+                            wrap: root.wrap-amounts;
+                            picked(v) => {
+                                root.entry-amount = v;
+                            }
+                        }
+
+                        Cap {
+                            text: Tr.date;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Field {
+                                text <=> root.entry-date;
+                                placeholder: "YYYY-MM-DD";
+                            }
+
+                            PButton {
+                                text: Tr.today;
+                                width: 112px;
+                                fill: Theme.field;
+                                txt: Theme.text;
+                                font: 14px;
+                                clicked => {
+                                    root.fill-today();
+                                }
+                            }
+                        }
+
+                        Cap {
+                            text: Tr.note;
+                        }
+
+                        Field {
+                            text <=> root.entry-note;
+                            placeholder: "...";
+                        }
+
+                        NotePicker {
+                            items: root.entry-income ? root.notes-income : root.notes-expense;
+                            wrap: root.wrap-notes;
+                            picked(n) => {
+                                root.entry-note = root.entry-note == "" ? n : root.entry-note + ", " + n;
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.save;
+                            height: 58px;
+                            font: 17px;
+                            clicked => {
+                                root.save-account-edit();
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.cancel;
+                            height: 54px;
+                            font: 16px;
+                            fill: Theme.expense;
+                            txt: #FFFFFF;
+                            clicked => {
+                                root.edit-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===================================================== NAV
+        NavBar {
+            x: 16px;
+            y: parent.height - 82px;
+            width: parent.width - 32px;
+            amounts: [root.na(0), root.na(1), root.na(2), root.na(3), root.na(4)];
+            go(i) => {
+                root.goto(i);
+            }
+        }
+
+        // ===================================================== ENTRY SHEET (income / expense)
+        if root.entry-open: Rectangle {
+            background: #000000B0;
+            TouchArea {
+                clicked => {
+                    root.entry-open = false;
+                }
+            }
+
+            Rectangle {
+                y: 56px + root.entry-drag;
+                width: parent.width;
+                height: parent.height - 56px;
+                background: Theme.sheet;
+                border-top-left-radius: 30px;
+                border-top-right-radius: 30px;
+                clip: true;
+                TouchArea { }
+
+                SheetGrip {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    drag <=> root.entry-drag;
+                    dragging <=> root.entry-dragging;
+                    close => {
+                        root.entry-open = false;
+                    }
+                }
+
+                Flickable {
+                    y: 34px;
+                    height: parent.height - 34px;
+                    VerticalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 0px;
+                        padding-bottom: 40px;
+                        spacing: 12px;
+                        alignment: start;
+                        Rectangle {
+                            height: 52px;
+                            border-radius: 26px;
+                            background: Theme.field;
+                            Rectangle {
+                                x: root.entry-income ? 4px : parent.width / 2;
+                                y: 4px;
+                                width: parent.width / 2 - 4px;
+                                height: parent.height - 8px;
+                                border-radius: 22px;
+                                background: root.entry-income ? Theme.income : Theme.expense;
+                            }
+
+                            Text {
+                                x: 0px;
+                                width: parent.width / 2;
+                                height: parent.height;
+                                text: Tr.income;
+                                color: root.entry-income ? #FFFFFF : Theme.muted;
+                                font-size: 15px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                x: parent.width / 2;
+                                width: parent.width / 2;
+                                height: parent.height;
+                                text: Tr.expense;
+                                color: root.entry-income ? Theme.muted : #FFFFFF;
+                                font-size: 15px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            TouchArea {
+                                x: 0px;
+                                width: parent.width / 2;
+                                clicked => {
+                                    root.entry-income = true;
+                                    if (root.default-income >= 0) {
+                                        root.entry-account = root.default-income;
+                                    }
+                                }
+                            }
+
+                            TouchArea {
+                                x: parent.width / 2;
+                                width: parent.width / 2;
+                                clicked => {
+                                    root.entry-income = false;
+                                    if (root.default-expense >= 0) {
+                                        root.entry-account = root.default-expense;
+                                    }
+                                }
+                            }
+                        }
+
+                        Cap {
+                            text: Tr.account;
+                        }
+
+                        AccPicker {
+                            items: root.accounts;
+                            sel: root.entry-account;
+                            wrap: root.wrap-accounts;
+                            picked(id) => {
+                                root.entry-account = id;
+                            }
+                        }
+
+                        Cap {
+                            text: Tr.amount;
+                        }
+
+                        Field {
+                            text <=> root.entry-amount;
+                            placeholder: "0";
+                            input-type: InputType.number;
+                            font: 24px;
+                            height: 64px;
+                        }
+
+                        PresetGrid {
+                            items: root.presets;
+                            wrap: root.wrap-amounts;
                             picked(v) => {
                                 root.entry-amount = v;
                             }
@@ -3021,6 +3871,389 @@ export component MainWindow inherits Window {
                             txt: #FFFFFF;
                             clicked => {
                                 root.entry-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===================================================== MILESTONE EDIT
+        if root.ms-edit-open: Rectangle {
+            background: #000000B0;
+            TouchArea {
+                clicked => {
+                    root.ms-edit-open = false;
+                }
+            }
+
+            Rectangle {
+                y: 56px + root.ms-drag;
+                width: parent.width;
+                height: parent.height - 56px;
+                background: Theme.sheet;
+                border-top-left-radius: 30px;
+                border-top-right-radius: 30px;
+                clip: true;
+                TouchArea { }
+
+                SheetGrip {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    drag <=> root.ms-drag;
+                    dragging <=> root.ms-dragging;
+                    close => {
+                        root.ms-edit-open = false;
+                    }
+                }
+
+                Flickable {
+                    y: 34px;
+                    height: parent.height - 34px;
+                    VerticalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 0px;
+                        padding-bottom: 40px;
+                        spacing: 12px;
+                        alignment: start;
+                        Text {
+                            text: root.ms-edit-id < 0 ? Tr.milestone-new : Tr.milestone-edit;
+                            color: Theme.text;
+                            font-size: 22px;
+                            font-weight: 800;
+                        }
+
+                        Cap {
+                            text: Tr.milestone-title;
+                        }
+
+                        Field {
+                            text <=> root.ms-title;
+                            placeholder: Tr.milestone-title;
+                        }
+
+                        Cap {
+                            text: Tr.milestone-link;
+                        }
+
+                        Field {
+                            text <=> root.ms-link;
+                            placeholder: "https://";
+                        }
+
+                        if root.ms-has-image: Rectangle {
+                            height: 170px;
+                            border-radius: 20px;
+                            clip: true;
+                            Image {
+                                source: root.ms-preview;
+                                width: parent.width;
+                                height: parent.height;
+                                image-fit: cover;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            PButton {
+                                text: root.ms-has-image ? Tr.image-change : Tr.image-choose;
+                                height: 50px;
+                                font: 14px;
+                                fill: Theme.field;
+                                txt: Theme.text;
+                                clicked => {
+                                    root.ms-pick-image();
+                                }
+                            }
+
+                            if root.ms-has-image: PButton {
+                                text: Tr.image-remove;
+                                height: 50px;
+                                font: 14px;
+                                fill: Theme.expense.with-alpha(0.15);
+                                txt: Theme.expense;
+                                clicked => {
+                                    root.ms-remove-image();
+                                }
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.save;
+                            height: 58px;
+                            font: 17px;
+                            clicked => {
+                                root.ms-save();
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.cancel;
+                            height: 54px;
+                            font: 16px;
+                            fill: Theme.expense;
+                            txt: #FFFFFF;
+                            clicked => {
+                                root.ms-edit-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===================================================== RECAP (history -> PDF / CSV)
+        if root.recap-open: Rectangle {
+            background: #000000B0;
+            TouchArea {
+                clicked => {
+                    root.recap-open = false;
+                }
+            }
+
+            Rectangle {
+                y: 56px + root.recap-drag;
+                width: parent.width;
+                height: parent.height - 56px;
+                background: Theme.sheet;
+                border-top-left-radius: 30px;
+                border-top-right-radius: 30px;
+                clip: true;
+                TouchArea { }
+
+                SheetGrip {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    drag <=> root.recap-drag;
+                    dragging <=> root.recap-dragging;
+                    close => {
+                        root.recap-open = false;
+                    }
+                }
+
+                Flickable {
+                    y: 34px;
+                    height: parent.height - 34px;
+                    VerticalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 0px;
+                        padding-bottom: 40px;
+                        spacing: 12px;
+                        alignment: start;
+                        Text {
+                            text: Tr.recap-title;
+                            color: Theme.text;
+                            font-size: 22px;
+                            font-weight: 800;
+                        }
+
+                        Text {
+                            text: Tr.recap-hint;
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            PButton {
+                                text: Tr.recap-months;
+                                height: 52px;
+                                fill: root.recap-mode == 0 ? Theme.accent : Theme.field;
+                                txt: root.recap-mode == 0 ? Theme.on-accent : Theme.text;
+                                clicked => {
+                                    root.recap-set-mode(0);
+                                }
+                            }
+
+                            PButton {
+                                text: Tr.recap-year;
+                                height: 52px;
+                                fill: root.recap-mode == 1 ? Theme.accent : Theme.field;
+                                txt: root.recap-mode == 1 ? Theme.on-accent : Theme.text;
+                                clicked => {
+                                    root.recap-set-mode(1);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            PButton {
+                                text: "<";
+                                width: 56px;
+                                fill: Theme.field;
+                                txt: Theme.text;
+                                clicked => {
+                                    root.recap-step-year(-1);
+                                }
+                            }
+
+                            Rectangle {
+                                height: 52px;
+                                border-radius: 26px;
+                                background: Theme.field;
+                                Text {
+                                    text: root.recap-year;
+                                    color: Theme.text;
+                                    font-size: 20px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            PButton {
+                                text: ">";
+                                width: 56px;
+                                fill: Theme.field;
+                                txt: Theme.text;
+                                clicked => {
+                                    root.recap-step-year(1);
+                                }
+                            }
+                        }
+
+                        if root.recap-mode == 0: mgrid := Rectangle {
+                            height: 4 * 48px;
+                            property <length> cw: (self.width - 16px) / 3;
+                            for mname[i] in root.months: Chip {
+                                x: Math.mod(i, 3) * (mgrid.cw + 8px);
+                                y: Math.floor(i / 3) * 48px;
+                                width: mgrid.cw;
+                                text: mname;
+                                on: root.recap-sel[i];
+                                clicked => {
+                                    root.recap-toggle(i);
+                                }
+                            }
+                        }
+                        if root.recap-mode == 0: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Chip {
+                                text: Tr.all;
+                                clicked => {
+                                    root.recap-all();
+                                }
+                            }
+
+                            Chip {
+                                text: Tr.clear;
+                                clicked => {
+                                    root.recap-clear();
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: rcol.preferred-height;
+                            border-radius: 20px;
+                            background: Theme.field;
+                            rcol := VerticalLayout {
+                                padding: 16px;
+                                spacing: 8px;
+                                Text {
+                                    text: root.recap-period == "" ? "-" : root.recap-period;
+                                    color: Theme.text;
+                                    font-size: 16px;
+                                    font-weight: 800;
+                                    overflow: elide;
+                                }
+
+                                HorizontalLayout {
+                                    Text {
+                                        text: Tr.income;
+                                        color: Theme.muted;
+                                        font-size: 14px;
+                                    }
+
+                                    Text {
+                                        text: root.recap-income;
+                                        color: Theme.income;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    Text {
+                                        text: Tr.expense;
+                                        color: Theme.muted;
+                                        font-size: 14px;
+                                    }
+
+                                    Text {
+                                        text: root.recap-expense;
+                                        color: Theme.expense;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    Text {
+                                        text: Tr.net;
+                                        color: Theme.muted;
+                                        font-size: 14px;
+                                    }
+
+                                    Text {
+                                        text: root.recap-net;
+                                        color: root.recap-net-neg ? Theme.expense : Theme.income;
+                                        font-size: 15px;
+                                        font-weight: 800;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.recap-count;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                }
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.recap-pdf;
+                            height: 58px;
+                            font: 17px;
+                            clicked => {
+                                root.recap-export(true);
+                            }
+                        }
+
+                        PButton {
+                            text: Tr.recap-csv;
+                            height: 54px;
+                            font: 16px;
+                            fill: Theme.field;
+                            txt: Theme.text;
+                            clicked => {
+                                root.recap-export(false);
+                            }
+                        }
+
+                        if root.recap-path != "": Text {
+                            text: root.recap-path;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        PButton {
+                            text: Tr.cancel;
+                            height: 54px;
+                            font: 16px;
+                            fill: Theme.expense;
+                            txt: #FFFFFF;
+                            clicked => {
+                                root.recap-open = false;
                             }
                         }
                     }
