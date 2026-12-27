@@ -35,6 +35,10 @@ pub enum TxKind {
     TransferOut,
     /// Money arriving in `account` from `peer`.
     TransferIn,
+    /// Money leaving `account` into a savings pot (the pot's name is kept in `note`).
+    ToSavings,
+    /// Money coming out of a savings pot into `account` (the pot's name is kept in `note`).
+    FromSavings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +94,41 @@ pub struct Settings {
     pub default_income: Option<u32>,
     #[serde(default)]
     pub default_expense: Option<u32>,
+    /// Account chips, note chips and quick amounts: true = laid out downwards (default), false = swipe sideways.
+    #[serde(default = "default_true")]
+    pub wrap_accounts: bool,
+    #[serde(default = "default_true")]
+    pub wrap_notes: bool,
+    #[serde(default = "default_true")]
+    pub wrap_amounts: bool,
+    /// Note choices shown under the note field. Entries starting with '@' are built-in names that
+    /// follow the app language; anything else is the user's own text.
+    #[serde(default = "default_notes_income")]
+    pub notes_income: Vec<String>,
+    #[serde(default = "default_notes_expense")]
+    pub notes_expense: Vec<String>,
+}
+
+pub const MAX_NOTE_OPTIONS: usize = 30;
+pub const MAX_NOTE_OPTION_LEN: usize = 24;
+
+fn default_notes_income() -> Vec<String> {
+    ["@salary", "@cat_other"].iter().map(|s| s.to_string()).collect()
+}
+
+fn default_notes_expense() -> Vec<String> {
+    ["@cat_food", "@cat_play", "@cat_shop", "@cat_topup", "@cat_game", "@cat_other"].iter().map(|s| s.to_string()).collect()
+}
+
+/// The text to show for a stored note option (built-ins are translated).
+pub fn note_label(lang: Lang, raw: &str) -> String {
+    match raw.strip_prefix('@') {
+        Some(key) => {
+            let v = crate::i18n::t(lang, key);
+            if v == "?" { key.to_string() } else { v.to_string() }
+        }
+        None => raw.to_string(),
+    }
 }
 
 fn default_true() -> bool {
@@ -125,6 +164,11 @@ impl Default for Settings {
             graph_mode: 0,
             default_income: None,
             default_expense: None,
+            wrap_accounts: true,
+            wrap_notes: true,
+            wrap_amounts: true,
+            notes_income: default_notes_income(),
+            notes_expense: default_notes_expense(),
         }
     }
 }
@@ -142,6 +186,13 @@ pub enum LedgerError {
     TooManyPresets,
     NoSuchTx,
     TooManyPots,
+    DuplicateNote,
+    TooManyNotes,
+    NoSuchNote,
+    InvalidLink,
+    TooManyMilestones,
+    NoSuchMilestone,
+    NoSuchPot,
 }
 
 impl std::fmt::Display for LedgerError {
@@ -164,6 +215,73 @@ pub struct Ledger {
     next_tx: u64,
     #[serde(default)]
     next_pot: u32,
+    /// Wish list ("milestones"): things the user is saving up for.
+    #[serde(default)]
+    pub milestones: Vec<Milestone>,
+    #[serde(default)]
+    next_milestone: u32,
+}
+
+/// One wish-list entry: a title, an optional link (e.g. an online-shop page) and an optional picture.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Milestone {
+    pub id: u32,
+    pub title: String,
+    /// Empty when the user gave no link; otherwise always a validated http(s) URL.
+    pub link: String,
+    /// Optional picture (validated PNG/JPEG, <= 400 KiB).
+    pub image: Option<Vec<u8>>,
+}
+
+pub const MAX_MILESTONES: usize = 50;
+pub const MAX_MILESTONE_TITLE: usize = 60;
+pub const MAX_LINK_LEN: usize = 500;
+pub const MAX_MILESTONE_IMAGE: usize = 400 * 1024;
+
+/// What to do with a milestone's picture when editing it.
+#[derive(Debug, Clone)]
+pub enum ImageEdit {
+    Keep,
+    Remove,
+    Set(Vec<u8>),
+}
+
+/// Turn what the user typed into a safe web address. Empty stays empty. A missing scheme becomes
+/// `https://`; only http(s) with a plain host name (letters, digits, dots, dashes, optional port)
+/// is accepted, so `javascript:`, `file:`, `intent:` and the like never get through.
+pub fn normalize_link(input: &str) -> Result<String, LedgerError> {
+    let t = input.trim();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    if t.len() > MAX_LINK_LEN || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(LedgerError::InvalidLink);
+    }
+    let lower = t.to_ascii_lowercase();
+    let full = if lower.starts_with("http://") || lower.starts_with("https://") {
+        t.to_string()
+    } else if t.contains("://") {
+        return Err(LedgerError::InvalidLink);
+    } else {
+        format!("https://{t}")
+    };
+    let rest = &full[full.find("://").unwrap() + 3..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    let host_ok = !host.is_empty()
+        && host.contains('.')
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let port_ok = port.map_or(true, |p| !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()));
+    if host_ok && port_ok {
+        Ok(full)
+    } else {
+        Err(LedgerError::InvalidLink)
+    }
 }
 
 /// One savings pot (e.g. "Emergency fund").
@@ -452,10 +570,171 @@ impl Ledger {
                 let acc = self.account_mut(tx.account).ok_or(LedgerError::NoSuchAccount)?;
                 acc.balance = acc.balance.checked_add(tx.amount).filter(|b| *b <= MAX_AMOUNT).ok_or(LedgerError::InvalidAmount)?;
             }
-            TxKind::TransferOut | TxKind::TransferIn => return Err(LedgerError::NoSuchTx),
+            TxKind::TransferOut | TxKind::TransferIn | TxKind::ToSavings | TxKind::FromSavings => return Err(LedgerError::NoSuchTx),
         }
         self.txs.remove(pos);
         Ok(())
+    }
+
+    // ---------- savings transfers ----------
+
+    /// Move money between an account and a savings pot and record it in the history.
+    /// `to_savings == true`: account -> pot, otherwise pot -> account. Atomic.
+    pub fn transfer_savings(&mut self, account: u32, pot: u32, amount: i64, date: Date, to_savings: bool) -> Result<(), LedgerError> {
+        Self::check_amount(amount)?;
+        let bal = self.account(account).ok_or(LedgerError::NoSuchAccount)?.balance;
+        let (pot_amount, pot_name) = {
+            let p = self.savings.iter().find(|p| p.id == pot).ok_or(LedgerError::NoSuchPot)?;
+            (p.amount, p.name.clone())
+        };
+        let (new_bal, new_pot) = if to_savings {
+            if bal < amount {
+                return Err(LedgerError::InsufficientFunds);
+            }
+            (bal - amount, pot_amount.checked_add(amount).filter(|v| *v <= MAX_AMOUNT).ok_or(LedgerError::InvalidAmount)?)
+        } else {
+            if pot_amount < amount {
+                return Err(LedgerError::InsufficientFunds);
+            }
+            (bal.checked_add(amount).filter(|v| *v <= MAX_AMOUNT).ok_or(LedgerError::InvalidAmount)?, pot_amount - amount)
+        };
+        self.account_mut(account).unwrap().balance = new_bal;
+        self.savings.iter_mut().find(|p| p.id == pot).unwrap().amount = new_pot;
+        let kind = if to_savings { TxKind::ToSavings } else { TxKind::FromSavings };
+        self.push_tx(kind, amount, account, None, date, pot_name);
+        Ok(())
+    }
+
+    // ---------- note options ----------
+
+    fn notes_mut(&mut self, income: bool) -> &mut Vec<String> {
+        if income {
+            &mut self.settings.notes_income
+        } else {
+            &mut self.settings.notes_expense
+        }
+    }
+
+    pub fn notes(&self, income: bool) -> &[String] {
+        if income {
+            &self.settings.notes_income
+        } else {
+            &self.settings.notes_expense
+        }
+    }
+
+    fn clean_note_option(text: &str) -> Result<String, LedgerError> {
+        // a leading '@' would be mistaken for a built-in name
+        let t = clean_text(text, MAX_NOTE_OPTION_LEN + 8);
+        let t: String = t.trim_start_matches('@').trim().chars().take(MAX_NOTE_OPTION_LEN).collect();
+        if t.is_empty() {
+            Err(LedgerError::InvalidName)
+        } else {
+            Ok(t)
+        }
+    }
+
+    fn note_taken(&self, income: bool, text: &str, except: Option<usize>) -> bool {
+        let lang = self.settings.lang;
+        let want = text.to_lowercase();
+        self.notes(income).iter().enumerate().any(|(i, n)| Some(i) != except && note_label(lang, n).to_lowercase() == want)
+    }
+
+    pub fn add_note(&mut self, income: bool, text: &str) -> Result<(), LedgerError> {
+        let t = Self::clean_note_option(text)?;
+        if self.notes(income).len() >= MAX_NOTE_OPTIONS {
+            return Err(LedgerError::TooManyNotes);
+        }
+        if self.note_taken(income, &t, None) {
+            return Err(LedgerError::DuplicateNote);
+        }
+        self.notes_mut(income).push(t);
+        Ok(())
+    }
+
+    pub fn rename_note(&mut self, income: bool, idx: usize, text: &str) -> Result<(), LedgerError> {
+        let t = Self::clean_note_option(text)?;
+        if idx >= self.notes(income).len() {
+            return Err(LedgerError::NoSuchNote);
+        }
+        if self.note_taken(income, &t, Some(idx)) {
+            return Err(LedgerError::DuplicateNote);
+        }
+        self.notes_mut(income)[idx] = t;
+        Ok(())
+    }
+
+    pub fn remove_note(&mut self, income: bool, idx: usize) -> Result<(), LedgerError> {
+        if idx >= self.notes(income).len() {
+            return Err(LedgerError::NoSuchNote);
+        }
+        self.notes_mut(income).remove(idx);
+        Ok(())
+    }
+
+    /// Reorder: the option at `from` ends up at index `to`.
+    pub fn move_note(&mut self, income: bool, from: usize, to: usize) -> Result<(), LedgerError> {
+        let n = self.notes(income).len();
+        if from >= n || to >= n {
+            return Err(LedgerError::NoSuchNote);
+        }
+        let v = self.notes_mut(income);
+        let item = v.remove(from);
+        v.insert(to, item);
+        Ok(())
+    }
+
+    // ---------- milestones ----------
+
+    fn clean_milestone_title(title: &str) -> Result<String, LedgerError> {
+        let t = clean_text(title, MAX_MILESTONE_TITLE);
+        if t.is_empty() {
+            Err(LedgerError::InvalidName)
+        } else {
+            Ok(t)
+        }
+    }
+
+    pub fn add_milestone(&mut self, title: &str, link: &str, image: Option<Vec<u8>>) -> Result<u32, LedgerError> {
+        let title = Self::clean_milestone_title(title)?;
+        let link = normalize_link(link)?;
+        if let Some(i) = &image {
+            validate_image(i, MAX_MILESTONE_IMAGE)?;
+        }
+        if self.milestones.len() >= MAX_MILESTONES {
+            return Err(LedgerError::TooManyMilestones);
+        }
+        if self.next_milestone == 0 {
+            self.next_milestone = 1;
+        }
+        let id = self.next_milestone;
+        self.next_milestone += 1;
+        // newest first
+        self.milestones.insert(0, Milestone { id, title, link, image });
+        Ok(id)
+    }
+
+    pub fn edit_milestone(&mut self, id: u32, title: &str, link: &str, image: ImageEdit) -> Result<(), LedgerError> {
+        let title = Self::clean_milestone_title(title)?;
+        let link = normalize_link(link)?;
+        if let ImageEdit::Set(i) = &image {
+            validate_image(i, MAX_MILESTONE_IMAGE)?;
+        }
+        let m = self.milestones.iter_mut().find(|m| m.id == id).ok_or(LedgerError::NoSuchMilestone)?;
+        m.title = title;
+        m.link = link;
+        match image {
+            ImageEdit::Keep => {}
+            ImageEdit::Remove => m.image = None,
+            ImageEdit::Set(i) => m.image = Some(i),
+        }
+        Ok(())
+    }
+
+    pub fn remove_milestone(&mut self, id: u32) -> bool {
+        let before = self.milestones.len();
+        self.milestones.retain(|m| m.id != id);
+        self.milestones.len() != before
     }
 
     // ---------- history & summaries ----------
@@ -789,5 +1068,167 @@ mod tests {
         let mut l = Ledger::new();
         let id = l.add_account(&"x".repeat(100), AccountKind::Cash, 0, None).unwrap();
         assert_eq!(l.account(id).unwrap().name.chars().count(), MAX_NAME_LEN);
+    }
+
+    #[test]
+    fn savings_transfer_moves_money_and_shows_in_history() {
+        let (mut l, cash, _) = setup();
+        let pot = l.add_pot("Holiday", 10_000).unwrap();
+        let day = d(2026, 12, 15);
+        l.transfer_savings(cash, pot, 30_000, day, true).unwrap();
+        assert_eq!(l.account(cash).unwrap().balance, 70_000);
+        assert_eq!(l.savings[0].amount, 40_000);
+        // the home total shrinks, savings are still kept apart
+        assert_eq!(l.total(), 120_000);
+        l.transfer_savings(cash, pot, 5_000, day, false).unwrap();
+        assert_eq!(l.account(cash).unwrap().balance, 75_000);
+        assert_eq!(l.savings[0].amount, 35_000);
+        let h = l.history(2026, Some(12), None);
+        assert_eq!(h.len(), 2);
+        assert!(h.iter().any(|t| t.kind == TxKind::ToSavings && t.note == "Holiday" && t.amount == 30_000));
+        assert!(h.iter().any(|t| t.kind == TxKind::FromSavings));
+        // neutral for income/expense totals, and not deletable
+        assert_eq!(Ledger::totals(&h), (0, 0));
+        assert_eq!(l.delete_tx(h[0].id), Err(LedgerError::NoSuchTx));
+    }
+
+    #[test]
+    fn savings_transfer_rejects_bad_requests_without_changes() {
+        let (mut l, cash, _) = setup();
+        let pot = l.add_pot("P", 1_000).unwrap();
+        let day = d(2026, 12, 15);
+        assert_eq!(l.transfer_savings(cash, pot, 999_999, day, true), Err(LedgerError::InsufficientFunds));
+        assert_eq!(l.transfer_savings(cash, pot, 2_000, day, false), Err(LedgerError::InsufficientFunds));
+        assert_eq!(l.transfer_savings(cash, pot, 0, day, true), Err(LedgerError::InvalidAmount));
+        assert_eq!(l.transfer_savings(cash, 999, 5, day, true), Err(LedgerError::NoSuchPot));
+        assert_eq!(l.transfer_savings(999, pot, 5, day, true), Err(LedgerError::NoSuchAccount));
+        assert_eq!(l.account(cash).unwrap().balance, 100_000);
+        assert_eq!(l.savings[0].amount, 1_000);
+        assert!(l.txs.is_empty());
+    }
+
+    #[test]
+    fn note_options_add_edit_delete_reorder() {
+        let mut l = Ledger::new();
+        // built-ins first, in the order the user saw before
+        assert_eq!(l.notes(false).len(), 6);
+        assert_eq!(l.notes(true), ["@salary", "@cat_other"]);
+        assert_eq!(note_label(Lang::En, "@cat_food"), "Food/Drink");
+        assert_eq!(note_label(Lang::Id, "@cat_food"), "Makanan/Minuman");
+        assert_eq!(note_label(Lang::En, "Coffee"), "Coffee");
+
+        l.add_note(false, "  Coffee ").unwrap();
+        assert_eq!(l.notes(false).last().unwrap(), "Coffee");
+        assert_eq!(l.add_note(false, "coffee"), Err(LedgerError::DuplicateNote));
+        assert_eq!(l.add_note(false, "food/drink"), Err(LedgerError::DuplicateNote), "built-in names count too");
+        assert_eq!(l.add_note(false, "   "), Err(LedgerError::InvalidName));
+        assert_eq!(l.add_note(false, "@@"), Err(LedgerError::InvalidName));
+        // a typed '@' can never forge a built-in token
+        l.add_note(false, "@secret").unwrap();
+        assert_eq!(l.notes(false).last().unwrap(), "secret");
+
+        l.rename_note(false, 0, "Meals").unwrap();
+        assert_eq!(l.notes(false)[0], "Meals");
+        assert_eq!(l.rename_note(false, 0, "Play"), Err(LedgerError::DuplicateNote));
+        l.rename_note(false, 0, "meals").unwrap(); // renaming to itself (other case) is fine
+        assert_eq!(l.rename_note(false, 99, "x"), Err(LedgerError::NoSuchNote));
+
+        let first = l.notes(false)[1].clone();
+        l.move_note(false, 1, 4).unwrap();
+        assert_eq!(l.notes(false)[4], first);
+        assert_eq!(l.move_note(false, 0, 99), Err(LedgerError::NoSuchNote));
+
+        let n = l.notes(false).len();
+        l.remove_note(false, 0).unwrap();
+        assert_eq!(l.notes(false).len(), n - 1);
+        assert_eq!(l.remove_note(false, 99), Err(LedgerError::NoSuchNote));
+        // income list is independent
+        assert_eq!(l.notes(true).len(), 2);
+
+        // long names are cut
+        l.add_note(true, &"y".repeat(100)).unwrap();
+        assert_eq!(l.notes(true).last().unwrap().chars().count(), MAX_NOTE_OPTION_LEN);
+        // list cap
+        let mut m = Ledger::new();
+        for i in 0..(MAX_NOTE_OPTIONS - 2) {
+            m.add_note(true, &format!("n{i}")).unwrap();
+        }
+        assert_eq!(m.add_note(true, "one too many"), Err(LedgerError::TooManyNotes));
+    }
+
+    #[test]
+    fn old_data_without_new_fields_still_loads_with_defaults() {
+        let l = Ledger::new();
+        let mut v: serde_json::Value = serde_json::to_value(&l).unwrap();
+        let st = v["settings"].as_object_mut().unwrap();
+        for k in ["wrap_accounts", "wrap_notes", "wrap_amounts", "notes_income", "notes_expense"] {
+            st.remove(k);
+        }
+        v.as_object_mut().unwrap().remove("milestones");
+        v.as_object_mut().unwrap().remove("next_milestone");
+        let back: Ledger = serde_json::from_value(v).unwrap();
+        assert!(back.settings.wrap_accounts && back.settings.wrap_notes && back.settings.wrap_amounts, "default is downwards");
+        assert_eq!(back.notes(false).len(), 6);
+        assert!(back.milestones.is_empty());
+    }
+
+    #[test]
+    fn links_are_normalised_and_dangerous_ones_refused() {
+        assert_eq!(normalize_link(""), Ok(String::new()));
+        assert_eq!(normalize_link("  "), Ok(String::new()));
+        assert_eq!(normalize_link("tokopedia.com/p/1?x=2"), Ok("https://tokopedia.com/p/1?x=2".into()));
+        assert_eq!(normalize_link("HTTP://shop.example.co.id/item#a"), Ok("HTTP://shop.example.co.id/item#a".into()));
+        assert_eq!(normalize_link("https://a.io:8080/x"), Ok("https://a.io:8080/x".into()));
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "intent://x#Intent;scheme=a;end",
+            "ftp://x.com",
+            "https://evil.com@good.com",
+            "https://nodot/x",
+            "https://-bad.com",
+            "https://a.com:99999x",
+            "a b.com",
+            "https://exa mple.com",
+            "https://.com",
+            "data:text/html;base64,AAAA",
+        ] {
+            assert_eq!(normalize_link(bad), Err(LedgerError::InvalidLink), "{bad}");
+        }
+        assert_eq!(normalize_link(&format!("https://a.com/{}", "x".repeat(600))), Err(LedgerError::InvalidLink));
+    }
+
+    #[test]
+    fn milestones_add_edit_remove() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0].to_vec();
+        let mut l = Ledger::new();
+        let a = l.add_milestone("New phone", "shop.example.com/phone", Some(png.clone())).unwrap();
+        let b = l.add_milestone("Shoes", "", None).unwrap();
+        assert_eq!(l.milestones[0].id, b, "newest first");
+        assert_eq!(l.milestones[1].link, "https://shop.example.com/phone");
+        assert_eq!(l.add_milestone("  ", "", None), Err(LedgerError::InvalidName));
+        assert_eq!(l.add_milestone("x", "javascript:1", None), Err(LedgerError::InvalidLink));
+        assert_eq!(l.add_milestone("x", "", Some(b"GIF89a".to_vec())), Err(LedgerError::InvalidImage));
+        assert_eq!(l.milestones.len(), 2);
+
+        l.edit_milestone(a, "Phone 2", "", ImageEdit::Remove).unwrap();
+        let m = l.milestones.iter().find(|m| m.id == a).unwrap();
+        assert_eq!((m.title.as_str(), m.link.as_str(), m.image.is_none()), ("Phone 2", "", true));
+        l.edit_milestone(a, "Phone 2", "a.com", ImageEdit::Set(png.clone())).unwrap();
+        l.edit_milestone(a, "Phone 3", "a.com", ImageEdit::Keep).unwrap();
+        let m = l.milestones.iter().find(|m| m.id == a).unwrap();
+        assert!(m.image.is_some() && m.title == "Phone 3");
+        // a failed edit changes nothing
+        assert_eq!(l.edit_milestone(a, "ok", "bad link", ImageEdit::Remove), Err(LedgerError::InvalidLink));
+        assert!(l.milestones.iter().find(|m| m.id == a).unwrap().image.is_some());
+        assert_eq!(l.edit_milestone(999, "x", "", ImageEdit::Keep), Err(LedgerError::NoSuchMilestone));
+
+        assert!(l.remove_milestone(a));
+        assert!(!l.remove_milestone(a));
+        assert_eq!(l.milestones.len(), 1);
+        for i in 0..MAX_MILESTONES {
+            let _ = l.add_milestone(&format!("m{i}"), "", None);
+        }
+        assert_eq!(l.add_milestone("over", "", None), Err(LedgerError::TooManyMilestones));
     }
 }
