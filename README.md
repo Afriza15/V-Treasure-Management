@@ -1,3 +1,4 @@
+[README.md](https://github.com/user-attachments/files/36883374/README.md)
 # V Treasure Management (VTM)
 
 Aplikasi manajemen keuangan pribadi untuk **Android dan PC**. Logika dan UI ditulis dengan **Rust** (UI memakai Slint, tanpa WebView) sehingga ringan. Desain modern bergaya aplikasi fintech. Widget layar utama Android ditulis dengan Kotlin karena Android hanya mengizinkan widget lewat API Java/Kotlin.
@@ -55,3 +56,12 @@ Buka **Settings > Backup & transfer**. Isi kata sandi (minimal 6 karakter), teka
 - **Settings > Default account:** akun awal untuk form pemasukan dan pengeluaran (juga di dialog widget).
 - **Batalkan** (merah) di bawah Simpan pada form pemasukan/pengeluaran.
 - **Tabungan:** ikon tiga emas batangan di sebelah ikon mata (halaman Accounts). Nominalnya terpisah: tidak masuk total di Home maupun widget.
+
+## Update 4
+
+- Settings > Layout of choices: accounts / notes / quick amounts can wrap downwards (default) or scroll sideways.
+- Settings > Note options: add, rename, delete and reorder income and expense notes.
+- Milestones (cart button on Home): title, optional http(s) link, optional picture.
+- Transfer: money can go to / come from a savings pot; it shows in History (neutral colour).
+- History > Recap: pick months or a whole year, download PDF or CSV (transfers are not counted).
+  Android uses the system save dialog; the desktop build writes to the data folder and has no file chooser (use `VTM_DEV_IMAGE` for pictures).
