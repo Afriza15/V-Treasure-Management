@@ -12,11 +12,6 @@ Aplikasi keuangan pribadi yang ringan, **offline**, dan aman. Ditulis dengan **R
 - **Milestone**: daftar barang/target dengan judul, link (opsional), dan gambar.
 - Widget layar utama: saldo disembunyikan (titik) sampai tombol mata diketuk, plus input pemasukan/pengeluaran cepat.
 
-## Privasi dan keamanan
-
-- Semua data tersimpan di perangkat. Aplikasi **tidak meminta izin INTERNET**, tanpa iklan dan pelacakan.
-- Backup portabel dilindungi kata sandi.
-
 ## Pasang di Android
 
 1. Buka tab **Actions** > build **Build APK** terbaru > unduh artifact **VTM-apk** dan ekstrak.
@@ -69,11 +64,6 @@ A lightweight, **offline**, private personal-finance app written in **Rust** wit
 - **Recap**: pick one or several months, or a whole year, and download a **PDF** or **CSV**. Transfers are not counted.
 - **Milestones**: things you are saving for, with a title, optional link and picture.
 - Home-screen widget: balances hidden as dots until you tap the eye button, plus quick income/expense entry.
-
-## Privacy and security
-
-- All data stays on the device. The app requests **no INTERNET permission**; no ads, no tracking.
-- Portable backups are password-protected.
 
 ## Install on Android
 
