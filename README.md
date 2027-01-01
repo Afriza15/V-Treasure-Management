@@ -2,7 +2,7 @@
 
 **Bahasa Indonesia** · [English](#english)
 
-Aplikasi keuangan pribadi yang ringan, **offline**, dan aman. Ditulis dengan **Rust** dan **Slint**. Target utama: Android (minSdk 26). Versi PC juga tersedia.
+Aplikasi keuangan pribadi yang ringan, **offline**, dan aman. Ditulis dengan **Rust** dan **Slint**. Target utama: Android. Versi PC juga tersedia.
 
 ## Fitur
 
