@@ -1,67 +1,168 @@
-[README.md](https://github.com/user-attachments/files/36883374/README.md)
 # V Treasure Management (VTM)
 
-Aplikasi manajemen keuangan pribadi untuk **Android dan PC**. Logika dan UI ditulis dengan **Rust** (UI memakai Slint, tanpa WebView) sehingga ringan. Desain modern bergaya aplikasi fintech. Widget layar utama Android ditulis dengan Kotlin karena Android hanya mengizinkan widget lewat API Java/Kotlin.
+**Bahasa Indonesia** · [English](#english)
 
-## Struktur
-- `core/` - logika inti (saldo, transaksi, pindah dana, riwayat, pengaturan, enkripsi, backup, bahasa). 28 unit test.
-- `app/` - UI Slint (`app/ui/app.slint`) dan penghubung ke core. Satu kode untuk Android dan PC.
-- `android/` - pembungkus Android: `MainActivity`, widget, dialog input cepat, manifest, Gradle.
-- `tools/gen_i18n.py` - sumber tunggal teks Inggris/Indonesia. Ubah teks di sini lalu jalankan `python3 tools/gen_i18n.py`.
-
-## Menjalankan di PC
-- **Tanpa memasang apa pun:** jalankan workflow **Build Windows app** di GitHub Actions, unduh `VTM-windows` (`vtm.exe`), klik dua kali. Data tersimpan di `%APPDATA%\VTM`.
-- **Dari kode sumber:** pasang Rust (di Windows juga "Build Tools for Visual Studio" dengan "Desktop development with C++"), lalu `cargo run --release -p vtm-app`.
-
-## Membuat APK Android
-- **Lewat GitHub:** jalankan workflow **Build APK**, unduh artifact `VTM-apk`.
-- **Di komputer sendiri:** `./build-apk.sh` (butuh Android SDK + NDK, JDK 17, Gradle, cargo-ndk). Simpan file `vtm-release.jks`.
-
-## Memindahkan data antara HP dan PC
-Buka **Settings > Backup & transfer**. Isi kata sandi (minimal 6 karakter), tekan **Export backup**, lalu pindahkan berkas `VTM-backup.vtm` ke perangkat lain dan tekan **Import backup** dengan kata sandi yang sama. Impor **mengganti seluruh data** di perangkat itu (perlu ketuk dua kali). Di PC, berkas cadangan disimpan dan dibaca dari folder data aplikasi.
+Aplikasi keuangan pribadi yang ringan, **offline**, dan aman. Ditulis dengan **Rust** dan **Slint**. Target utama: Android (minSdk 26). Versi PC juga tersedia.
 
 ## Fitur
-- Beranda: total saldo gabungan, logo + nominal tiap akun berbaris kecil di bawah total, tombol **Income / Expense / Transfer**, dan daftar aktivitas terbaru. Form pemasukan/pengeluaran muncul sebagai lembar di beranda sehingga perubahan saldo langsung terlihat.
-- Tanggal otomatis terisi hari ini (bisa diubah), pilihan akun, nominal cepat (diatur di Settings), keterangan cepat: pengeluaran menawarkan Makanan/Minuman, Main, Belanja, TopUp, Game; pemasukan menawarkan **Gaji**.
-- Halaman **Accounts**: detail pembagian uang (bar distribusi, persentase tiap akun), ubah saldo, hapus akun, tambah akun (tunai/e-wallet) dengan logo opsional.
-- **Transfer** antar akun (tunai ke e-wallet dan sebaliknya, e-wallet ke e-wallet).
-- **History** per tahun/bulan/tanggal: pemasukan hijau, pengeluaran merah.
-- Settings > Personalize: terang/gelap, 18 warna siap pakai **dan pemilih warna kustom** (warna, intensitas, kecerahan), latar header polos/gradasi/impor gambar sendiri. Settings > Language: English (default) / Indonesia.
-- Widget 4x2 (Android): total besar, hingga 4 akun, tombol mata (angka `Rp ......` sampai ditekan, tersembunyi lagi setelah 30 detik), tombol input pemasukan/pengeluaran tanpa membuka aplikasi.
 
-## Keamanan
-- **Tanpa passcode** agar aplikasi cepat dibuka. Data tetap terenkripsi (XChaCha20-Poly1305) dengan kunci acak yang disimpan di penyimpanan terproteksi Android Keystore. Konsekuensinya: siapa pun yang bisa membuka ponsel Anda bisa membuka aplikasi ini. Gunakan kunci layar ponsel.
-- Di PC kunci disimpan di berkas `vtm.key` di samping data (hanya mencegah orang awam membaca). Gunakan password akun Windows dan enkripsi disk (BitLocker) untuk perlindungan nyata.
-- Aplikasi **tidak punya izin INTERNET**, jadi data tidak bisa keluar dari ponsel. Backup cloud Android dimatikan. Screenshot diizinkan (tidak diblokir).
-- Berkas backup dienkripsi dengan kata sandi (Argon2id + XChaCha20-Poly1305). Kata sandi yang lupa tidak bisa dipulihkan.
-- Semua input divalidasi. Gambar logo/latar didekode dengan batas ukuran lalu di-encode ulang. Data dari widget divalidasi ulang sebelum dipakai.
-- Pada sebagian HP, Android Keystore gagal membuat kunci. Dalam kasus itu aplikasi tetap berjalan dengan menyimpan kunci di penyimpanan privat aplikasi (terisolasi oleh Android, tetapi tanpa perlindungan perangkat keras Keystore). Jika aplikasi gagal membuka data, layar menampilkan alasan teknisnya.
-- Jika data aplikasi Android dihapus (Clear data/copot pasang), kunci ikut hilang dan data tidak bisa dibuka. Buat backup secara berkala.
+- Saldo total dan saldo per akun (tunai, e-wallet). Saldo awal diisi manual.
+- Pemasukan dan pengeluaran dengan tanggal otomatis (bisa diubah) dan pilihan akun.
+- Transfer antar akun, serta ke/dari tabungan. Semuanya tampil di Riwayat.
+- Riwayat berwarna (hijau masuk, merah keluar) dan grafik harian/bulanan/tahunan.
+- **Rekap**: pilih satu atau beberapa bulan, atau satu tahun, lalu unduh **PDF** atau **CSV**. Transfer tidak dihitung.
+- **Milestone**: daftar barang/target dengan judul, link (opsional), dan gambar.
+- Widget layar utama: saldo disembunyikan (titik) sampai tombol mata diketuk, plus input pemasukan/pengeluaran cepat.
+- Nominal cepat dan pilihan catatan yang bisa diatur (tambah, ubah, hapus, urutkan).
+- Tata letak pilihan akun/catatan/nominal: turun (default) atau geser horizontal.
+- Tema gelap/terang, warna aksen, latar gradien atau gambar sendiri.
+- Bahasa Indonesia dan Inggris. Logo e-wallet opsional.
 
+## Privasi dan keamanan
 
-## Update: transisi, grafik, widget
-- **Navigasi:** tombol bawah memakai transisi morph (pil bergeser dan halaman memudar/membesar). Pindah halaman lewat swipe sudah dihapus supaya scroll tidak terganggu.
-- **Grafik Riwayat:** garis hijau = pemasukan, merah = pengeluaran. Hanya hari/bulan/tahun yang punya data yang muncul, jadi sumbu horizontal bertambah sendiri. Atur di Settings > Graph (tampil/sembunyi dan harian/bulanan/tahunan). Harian dan bulanan mengikuti tahun (dan bulan) yang dipilih di filter Riwayat; tahunan memakai semua data.
-- **Keterangan:** chip "Other/Lainnya" ada di input pemasukan dan pengeluaran, juga di dialog widget.
-- **Widget:** warnanya mengikuti warna aksen di Personalize (berubah saat aplikasi dibuka dan warna dipilih). Tombol mata sekarang membuka activity tak terlihat, bukan broadcast, karena HyperOS/MIUI membuang broadcast ke aplikasi yang tidak sedang berjalan.
+- Semua data tersimpan di perangkat. Aplikasi **tidak meminta izin INTERNET**, tanpa iklan dan pelacakan.
+- Data dienkripsi dengan XChaCha20-Poly1305 memakai kunci acak per perangkat.
+- Backup portabel dilindungi kata sandi.
+- `allowBackup=false`: data tidak ikut backup cloud Android.
+- Link milestone hanya dibuka jika berupa http/https yang valid.
+- **Tidak ada passcode** (pilihan desain agar cepat dibuka). Keamanan bergantung pada kunci layar perangkatmu.
 
+## Pasang di Android
 
-## Update: akun, tabungan, default
-- **Tombol Back HP:** menutup form/lembar yang terbuka, keluar dari submenu Settings, lalu kembali ke halaman sebelumnya. Aplikasi baru tertutup bila Back ditekan di Home.
-- **Form:** kolom input hanya aktif (keyboard muncul) saat diketuk, bukan saat jari lewat sambil scroll. Tombol/chip memindahkan fokus dulu supaya teks yang sedang diketik (termasuk saran keyboard) ikut tersimpan sebelum dibaca.
-- **Nominal cepat** ditampilkan 3 kolom ke bawah (tanpa geser). Lembar Income/Expense dan Edit account bisa ditarik ke bawah dari garis di atasnya untuk menutup.
-- **Tombol bawah** memudar dari halaman asal ke halaman tujuan secara langsung (halaman di antaranya dilewati).
-- **Accounts:** ikon pensil mengubah nama dan jenis (Cash/E-Wallet); tahan pegangan tiga garis lalu geser untuk mengurutkan. Urutan itu dipakai di Home dan widget.
-- **Logo** dipotong menjadi lingkaran saat dipilih (logo lama ikut dibulatkan saat ditampilkan).
-- **Settings > Default account:** akun awal untuk form pemasukan dan pengeluaran (juga di dialog widget).
-- **Batalkan** (merah) di bawah Simpan pada form pemasukan/pengeluaran.
-- **Tabungan:** ikon tiga emas batangan di sebelah ikon mata (halaman Accounts). Nominalnya terpisah: tidak masuk total di Home maupun widget.
+1. Buka tab **Actions** > build **Build APK** terbaru > unduh artifact **VTM-apk** dan ekstrak.
+2. Izinkan pemasangan dari sumber tidak dikenal, lalu pasang file `.apk`.
+3. Tanpa secret tanda tangan, CI memakai kunci sementara, sehingga **aplikasi lama harus dihapus** sebelum memasang build baru (data ikut terhapus, buat backup dulu).
+4. Agar bisa update tanpa hapus, isi secret `VTM_KEYSTORE_B64` (keystore base64) dan `VTM_KEYSTORE_PASSWORD` di Settings > Secrets and variables > Actions.
 
-## Update 4
+## Jalankan di PC
 
-- Settings > Layout of choices: accounts / notes / quick amounts can wrap downwards (default) or scroll sideways.
-- Settings > Note options: add, rename, delete and reorder income and expense notes.
-- Milestones (cart button on Home): title, optional http(s) link, optional picture.
-- Transfer: money can go to / come from a savings pot; it shows in History (neutral colour).
-- History > Recap: pick months or a whole year, download PDF or CSV (transfers are not counted).
-  Android uses the system save dialog; the desktop build writes to the data folder and has no file chooser (use `VTM_DEV_IMAGE` for pictures).
+```
+cargo run -p vtm-app --release
+```
+
+Di Windows butuh Rust (rustup) dan Visual C++ Build Tools. Versi PC tidak punya pemilih file asli: ekspor rekap disimpan di folder data aplikasi.
+
+## Membangun dari sumber
+
+```
+cargo test --workspace     # tes logika (core) dan aplikasi
+cargo build -p vtm-app     # build debug PC
+```
+
+APK dibangun oleh workflow `.github/workflows/build-apk.yml` (butuh Android SDK/NDK dan JDK, sudah diatur di CI). Workflow `build-windows.yml` membuat versi Windows.
+
+## Struktur proyek
+
+| Folder | Isi |
+|---|---|
+| `core/` | Logika murni: buku kas, enkripsi, rekap, ekspor PDF/CSV, beserta tes |
+| `app/` | Antarmuka Slint dan kode Rust penghubung |
+| `android/` | Kotlin: Bridge, widget, input cepat, activity |
+| `tools/gen_i18n.py` | Sumber tunggal terjemahan |
+
+## Menambah atau mengubah teks
+
+Ubah daftar di `tools/gen_i18n.py` (format `("kunci", "English", "Indonesia")`), lalu jalankan `python3 tools/gen_i18n.py`. Ini membuat ulang `core/src/i18n.rs`, `app/ui/tr.slint`, dan `app/src/tr_gen.rs`.
+
+## Batasan yang diketahui
+
+- Bagian khusus Android (widget, tombol Back, JNI, dialog simpan file) diuji lewat CI dan beberapa perangkat saja. Laporkan jika ada masalah lewat Issues.
+- Notifikasi pulau (Hyper Island) Xiaomi belum didukung.
+- Rekap PDF memakai font Latin-1; karakter di luar itu tampil sebagai `?` (CSV tetap UTF-8 penuh).
+
+## Riwayat perubahan
+
+- **Update 4**: pilihan tata letak, edit pilihan catatan, Milestone, transfer ke tabungan, Rekap PDF/CSV.
+- **Update 3**: tombol Back Android, fokus input yang lebih aman, sheet bisa ditarik turun.
+- **Update 2**: edit dan urut akun, logo bulat, akun default, halaman Tabungan tersembunyi.
+- **Update 1**: transisi navigasi, grafik riwayat, catatan "Other", perbaikan widget.
+- **Awal**: desain modern, tanpa passcode, dukungan PC, halaman Akun.
+
+## Lisensi
+
+MIT. Lihat berkas `LICENSE`.
+
+---
+
+<a name="english"></a>
+# V Treasure Management (VTM) — English
+
+A lightweight, **offline**, private personal-finance app written in **Rust** with **Slint**. Main target: Android (minSdk 26). A desktop build is also available.
+
+## Features
+
+- Total balance plus per-account balances (cash, e-wallets); opening amounts entered manually.
+- Income and expenses with an automatic (editable) date and an account choice.
+- Transfers between accounts, and to/from savings, all shown in History.
+- Colour-coded history (green income, red expense) and daily/monthly/yearly charts.
+- **Recap**: pick one or several months, or a whole year, and download a **PDF** or **CSV**. Transfers are not counted.
+- **Milestones**: things you are saving for, with a title, optional link and picture.
+- Home-screen widget: balances hidden as dots until you tap the eye button, plus quick income/expense entry.
+- Configurable quick amounts and note options (add, rename, delete, reorder).
+- Choice lists for accounts/notes/amounts can wrap downwards (default) or scroll sideways.
+- Dark/light theme, accent colours, gradient or custom backgrounds.
+- English and Indonesian. Optional e-wallet logos.
+
+## Privacy and security
+
+- All data stays on the device. The app requests **no INTERNET permission**; no ads, no tracking.
+- Data is encrypted with XChaCha20-Poly1305 using a random per-device key.
+- Portable backups are password-protected.
+- `allowBackup=false`: data is excluded from Android cloud backup.
+- Milestone links open only if they are valid http/https URLs.
+- **No passcode** (a design choice for fast opening). Protection relies on your device's screen lock.
+
+## Install on Android
+
+1. Open **Actions** > the latest **Build APK** run > download the **VTM-apk** artifact and unzip it.
+2. Allow installs from unknown sources and install the `.apk`.
+3. Without signing secrets, CI uses a temporary key, so you must **uninstall the old app** before installing a new build (this erases its data; make a backup first).
+4. For in-place updates, set the secrets `VTM_KEYSTORE_B64` (base64 keystore) and `VTM_KEYSTORE_PASSWORD` under Settings > Secrets and variables > Actions.
+
+## Run on PC
+
+```
+cargo run -p vtm-app --release
+```
+
+Windows needs Rust (rustup) and the Visual C++ Build Tools. The desktop build has no native file chooser: recap exports are written to the app's data folder.
+
+## Build from source
+
+```
+cargo test --workspace     # core logic and app tests
+cargo build -p vtm-app     # desktop debug build
+```
+
+The APK is built by `.github/workflows/build-apk.yml` (needs Android SDK/NDK and a JDK, set up in CI). `build-windows.yml` builds the Windows version.
+
+## Project layout
+
+| Folder | Contents |
+|---|---|
+| `core/` | Pure logic: ledger, encryption, recap, PDF/CSV export, with tests |
+| `app/` | Slint UI and the Rust glue |
+| `android/` | Kotlin: Bridge, widget, quick entry, activities |
+| `tools/gen_i18n.py` | Single source of translations |
+
+## Changing text
+
+Edit the list in `tools/gen_i18n.py` (`("key", "English", "Indonesian")`), then run `python3 tools/gen_i18n.py`. It regenerates `core/src/i18n.rs`, `app/ui/tr.slint` and `app/src/tr_gen.rs`.
+
+## Known limitations
+
+- Android-specific parts (widget, Back button, JNI, save dialog) are tested through CI and a few devices only. Please report problems via Issues.
+- Xiaomi Hyper Island notifications are not supported.
+- The recap PDF uses a Latin-1 font; other characters show as `?` (CSV stays full UTF-8).
+
+## Changelog
+
+- **Update 4**: layout options, editable note options, Milestones, transfers to savings, PDF/CSV Recap.
+- **Update 3**: Android Back button, safer input focus, draggable sheets.
+- **Update 2**: account edit and reorder, round logos, default accounts, hidden Savings page.
+- **Update 1**: navigation transitions, history charts, "Other" note, widget fixes.
+- **Initial**: modern design, no passcode, PC support, Accounts page.
+
+## License
+
+MIT. See the `LICENSE` file.
